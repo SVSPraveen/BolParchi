@@ -52,9 +52,33 @@ export function SpeechBox({
 
   return (
     <div className="flex w-full flex-col gap-3 rounded-xl border-2 border-[#14329E] bg-white p-3 shadow-sm">
-      <label className="text-sm font-bold text-[#14329E]" htmlFor="flow-speech-box">
-        {STRINGS.listening.flowHeading}
-      </label>
+      {flowPendingSubmit ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-[64px] items-center justify-between gap-2 rounded-lg border-2 border-[#14329E] bg-[#FFF2A8] px-3"
+        >
+          <label className="sr-only" htmlFor="flow-speech-box">
+            {STRINGS.listening.flowHeading}
+          </label>
+          <span className="text-base font-bold text-[#14329E]">
+            {STRINGS.voice.flowSending}
+          </span>
+          <button
+            type="button"
+            onClick={onCancelPending}
+            className="flex min-h-[56px] min-w-[88px] items-center justify-center rounded-lg bg-[#B3121F] px-4 text-base font-bold text-white active:opacity-90"
+          >
+            {STRINGS.voice.flowCancel}
+          </button>
+        </div>
+      ) : (
+        <div className="flex h-[64px] items-center justify-between gap-2 rounded-lg border-2 border-transparent px-1">
+          <label className="text-sm font-bold text-[#14329E]" htmlFor="flow-speech-box">
+            {STRINGS.listening.flowHeading}
+          </label>
+        </div>
+      )}
 
       <textarea
         id="flow-speech-box"
@@ -82,25 +106,6 @@ export function SpeechBox({
         placeholder={placeholder ?? STRINGS.listening.flowPlaceholder}
         className="w-full resize-none rounded-lg border-2 border-[#9AA3B5] bg-[#EEF1F7] p-3 text-[18px] font-medium leading-snug text-[#14329E] placeholder:text-[#14329E] focus:border-[#14329E] focus:outline-none"
       />
-
-      {flowPendingSubmit ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex min-h-[56px] items-center justify-between gap-2 rounded-lg border-2 border-[#14329E] bg-[#FFF2A8] px-3 py-2"
-        >
-          <span className="text-base font-bold text-[#14329E]">
-            {STRINGS.voice.flowSending}
-          </span>
-          <button
-            type="button"
-            onClick={onCancelPending}
-            className="min-h-[56px] min-w-[88px] rounded-lg bg-[#B3121F] px-4 text-base font-bold text-white active:opacity-90"
-          >
-            {STRINGS.voice.flowCancel}
-          </button>
-        </div>
-      ) : null}
 
       <div className="flex items-center gap-2">
         <button

@@ -576,6 +576,16 @@ export function BolParchiApp() {
               <p className="text-sm font-bold text-[#14329E]">
                 {STRINGS.ask.speakAnswer}
               </p>
+              {(session.question?.chips.length ?? 0) === 0 || session.autoMicBlocked ? (
+                <button
+                  type="button"
+                  data-testid="asking-flow-mode-btn"
+                  onClick={() => switchInputMode('flowfield')}
+                  className="flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
+                >
+                  <span>{`${STRINGS.mic.flow} ⌨`}</span>
+                </button>
+              ) : null}
             </div>
           )
         ) : null}

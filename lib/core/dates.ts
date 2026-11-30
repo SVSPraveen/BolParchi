@@ -104,12 +104,20 @@ export function formatISODate(year: number, month: number, day: number): string 
 }
 
 export function tryToISTDateISO(now: string | Date): string | null {
-  if (typeof now === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(now.trim())) {
-    const { year, month, day } = parseISODate(now.trim());
-    if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
-      return null;
+  if (typeof now === 'string') {
+    const trimmed = now.trim();
+    const datePrefix = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T)/);
+    if (datePrefix) {
+      const year = Number(datePrefix[1]);
+      const month = Number(datePrefix[2]);
+      const day = Number(datePrefix[3]);
+      if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) {
+        return null;
+      }
     }
-    return now.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return trimmed;
+    }
   }
   const dateObj = now instanceof Date ? now : new Date(now);
   if (Number.isNaN(dateObj.getTime())) {
@@ -175,6 +183,12 @@ export function matchRelativeDayToken(token: string): number | null {
 export function isDateWordToken(token: string): boolean {
   const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
   return DATE_WORD_SET.has(norm);
+}
+
+export function isAmbiguousDueText(dueText: string | null | undefined): boolean {
+  if (!dueText) return false;
+  const trimmed = dueText.trim();
+  return AMBIGUOUS_DATE_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
 export function resolveDueDate(

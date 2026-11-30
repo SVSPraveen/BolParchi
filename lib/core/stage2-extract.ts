@@ -1,4 +1,8 @@
-import { resolveDueDate, resolveWarrantyEndDate } from '@/lib/core/dates';
+import {
+  isAmbiguousDueText,
+  resolveDueDate,
+  resolveWarrantyEndDate,
+} from '@/lib/core/dates';
 import {
   findEntitiesInText,
   getCanonicalNamesForTrade,
@@ -209,20 +213,36 @@ export function postProcessClerkOutput(
 
   // Step 3: resolve dates (pending + warranty)
   let pending: PendingPayment | null = null;
-  if (raw.pending && (raw.pending.amount !== null || Boolean(raw.pending.dueText?.trim()))) {
+  if (
+    raw.pending &&
+    (raw.pending.amount !== null ||
+      Boolean(raw.pending.dueText?.trim()) ||
+      Boolean(raw.pending.sourceText?.trim()))
+  ) {
     const pendingAmt = raw.pending.amount;
     if (pendingAmt !== null && pendingAmt !== 0 && !allowedAmounts.has(pendingAmt)) {
       slipFlags.add('amount_not_in_transcript');
     }
     const dueText = pendingAmt === 0 ? undefined : raw.pending.dueText?.trim() || undefined;
-    const dueDate =
+    const sourceText = raw.pending.sourceText?.trim() || undefined;
+    let dueDate =
       pendingAmt === 0 ? null : dueText ? resolveDueDate(dueText, now) : null;
-    pending = {
-      amount: pendingAmt,
-      dueDate,
-      ...(dueText ? { dueText } : {}),
-      ...(raw.pending.sourceText ? { sourceText: raw.pending.sourceText } : {}),
-    };
+    if (
+      pendingAmt !== 0 &&
+      dueDate === null &&
+      sourceText &&
+      (!dueText || !isAmbiguousDueText(dueText))
+    ) {
+      dueDate = resolveDueDate(sourceText, now);
+    }
+    if (pendingAmt !== null || dueText || dueDate !== null) {
+      pending = {
+        amount: pendingAmt,
+        dueDate,
+        ...(dueText ? { dueText } : {}),
+        ...(sourceText ? { sourceText } : {}),
+      };
+    }
   }
 
   let warranty: WarrantyInfo | null = null;

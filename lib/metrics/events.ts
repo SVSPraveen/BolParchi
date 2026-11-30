@@ -933,7 +933,12 @@ export function createSessionTelemetryTracker(
       }
 
       // 4. Check result & Fix applied
-      if (prev.status === 'fixing' && next.status === 'sending') {
+      if (
+        (prev.status === 'fixing' ||
+          prev.status === 'confirming' ||
+          prev.status === 'awaiting_reply') &&
+        next.status === 'sending'
+      ) {
         if (
           current &&
           current.checksSpoken > 0 &&

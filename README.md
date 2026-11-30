@@ -33,6 +33,13 @@ npm run build        # Production build (Next.js App Router)
 npm run start        # Serve production build locally
 ```
 
+### 4. One-Command Docker Start (Runs without any secret keys)
+Without API keys configured, BolParchi starts cleanly using its deterministic rule-based extractor (`stage2-rules.ts`) and offline-first Demo chips / Web Speech / Wispr Flow Speech Box:
+```bash
+docker compose up --build
+```
+Then open `http://localhost:3000`. (Optionally pass `GEMINI_API_KEY` via `.env` or environment for live LLM Clerk mode.)
+
 ---
 
 ## Architecture: LangGraph 4-Subgraph Pipeline & Voice-Action Loop

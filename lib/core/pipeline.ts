@@ -892,6 +892,95 @@ function resolveLockedSlipNo(
   return `BP-${compactDate}-001`;
 }
 
+export function lockAndBuildConfirmedSlip(
+  state: PipelineState,
+  options: { now?: string; settings?: WorkerSettings; slipNo?: string } = {},
+): {
+  state: PipelineState;
+  slip: Slip;
+  card: ReceiptCardVM;
+  spoken: SpokenLines;
+  built: BuiltOutput;
+  whatsappText: string;
+  whatsappLink: string;
+  reminder?: Reminder;
+  trace: TraceEntry[];
+} {
+  const now = options.now ?? state.now ?? nowIST();
+  const settings = options.settings ?? state.settings ?? DEFAULT_WORKER_SETTINGS;
+  const currentSlip = state.verified!.slip;
+
+  const lockStarted = performance.now();
+  const slipNo = resolveLockedSlipNo(currentSlip, now, settings, options.slipNo);
+  const lockedSlip: Slip = {
+    ...currentSlip,
+    slipNo,
+    status: 'confirmed',
+    updatedAt: now,
+    lockedAt: now,
+  };
+  const lockTrace = makeTrace(
+    4,
+    'lock',
+    lockStarted,
+    `status=${currentSlip.status}`,
+    `status=confirmed, slipNo=${slipNo}`,
+  );
+
+  const waStarted = performance.now();
+  const wa = buildWhatsAppMessage(lockedSlip, now, settings);
+  const finalSlip: Slip = { ...lockedSlip, whatsappLink: wa.whatsappLink };
+  const spoken = buildSentConfirmation(finalSlip, now, {
+    ttsNumberWords: settings.ttsNumberWords,
+  });
+  const waTrace = makeTrace(
+    4,
+    'sendWhatsApp',
+    waStarted,
+    `total=${finalSlip.total ?? 'null'}`,
+    `waLen=${wa.whatsappText.length}`,
+  );
+
+  const remStarted = performance.now();
+  const reminder = buildReminder(finalSlip, settings);
+  const card = buildReceiptCard(finalSlip, now, settings);
+  const built: BuiltOutput = {
+    card,
+    spoken,
+    whatsappText: wa.whatsappText,
+    whatsappLink: wa.whatsappLink,
+    ...(reminder ? { reminder } : {}),
+  };
+  const remTrace = makeTrace(
+    4,
+    'saveReminder',
+    remStarted,
+    `pending=${finalSlip.pending?.amount ?? 'null'}`,
+    `reminder=${Boolean(reminder)}`,
+  );
+
+  const trace = [...state.trace, lockTrace, waTrace, remTrace];
+  const nextState: PipelineState = {
+    ...state,
+    now,
+    settings,
+    verified: { slip: finalSlip, flags: finalSlip.flags },
+    built,
+    trace,
+  };
+  return {
+    state: nextState,
+    slip: finalSlip,
+    card,
+    spoken,
+    built,
+    whatsappText: wa.whatsappText,
+    whatsappLink: wa.whatsappLink,
+    ...(reminder ? { reminder } : {}),
+    trace,
+  };
+}
+
 export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
   return new StateGraph(VoiceActionAnnotation)
     .addNode('intent', (state) => {
@@ -1433,77 +1522,23 @@ export async function runVoiceAction(
       };
     }
 
-    const lockStarted = performance.now();
-    const slipNo = resolveLockedSlipNo(currentSlip, now, settings, options.slipNo);
-    const lockedSlip: Slip = {
-      ...currentSlip,
-      slipNo,
-      status: 'confirmed',
-      updatedAt: now,
-      lockedAt: now,
-    };
-    const lockTrace = makeTrace(
-      4,
-      'lock',
-      lockStarted,
-      `status=${currentSlip.status}`,
-      `status=confirmed, slipNo=${slipNo}`,
+    const locked = lockAndBuildConfirmedSlip(
+      { ...state, trace },
+      { now, settings, slipNo: options.slipNo },
     );
-
-    const waStarted = performance.now();
-    const wa = buildWhatsAppMessage(lockedSlip, now, settings);
-    const finalSlip: Slip = { ...lockedSlip, whatsappLink: wa.whatsappLink };
-    const spoken = buildSentConfirmation(finalSlip, now, {
-      ttsNumberWords: settings.ttsNumberWords,
-    });
-    const waTrace = makeTrace(
-      4,
-      'sendWhatsApp',
-      waStarted,
-      `total=${finalSlip.total ?? 'null'}`,
-      `waLen=${wa.whatsappText.length}`,
-    );
-
-    const remStarted = performance.now();
-    const reminder = buildReminder(finalSlip, settings);
-    const card = buildReceiptCard(finalSlip, now, settings);
-    const built: BuiltOutput = {
-      card,
-      spoken,
-      whatsappText: wa.whatsappText,
-      whatsappLink: wa.whatsappLink,
-      ...(reminder ? { reminder } : {}),
-    };
-    const remTrace = makeTrace(
-      4,
-      'saveReminder',
-      remStarted,
-      `pending=${finalSlip.pending?.amount ?? 'null'}`,
-      `reminder=${Boolean(reminder)}`,
-    );
-
-    trace = [...trace, lockTrace, waTrace, remTrace];
-    const nextState: PipelineState = {
-      ...state,
-      now,
-      settings,
-      verified: { slip: finalSlip, flags: finalSlip.flags },
-      built,
-      trace,
-    };
     return {
       action: 'confirm',
       intent,
       changedFields: [],
-      state: nextState,
-      slip: finalSlip,
-      card,
-      spoken,
-      built,
-      whatsappText: wa.whatsappText,
-      whatsappLink: wa.whatsappLink,
-      ...(reminder ? { reminder } : {}),
-      trace,
+      state: locked.state,
+      slip: locked.slip,
+      card: locked.card,
+      spoken: locked.spoken,
+      built: locked.built,
+      whatsappText: locked.whatsappText,
+      whatsappLink: locked.whatsappLink,
+      ...(locked.reminder ? { reminder: locked.reminder } : {}),
+      trace: locked.trace,
       engine: 'plain',
     };
   }

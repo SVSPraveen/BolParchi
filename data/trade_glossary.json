@@ -22,7 +22,7 @@
 
   "weekdays": {
     "monday": ["somvar", "somwar", "monday", "mon", "सोमवार"],
-    "tuesday": ["mangalvar", "mangalwar", "tuesday", "tue", "मंगलवार"],
+    "tuesday": ["mangalvar", "mangalwar", "tuesday", "tue", "मंगलवार", "मंगळवार"],
     "wednesday": ["budhvar", "budhwar", "wednesday", "wed", "बुधवार"],
     "thursday": ["guruvar", "guruwar", "brihaspativar", "veervar", "thursday", "thu", "गुरुवार", "बृहस्पतिवार"],
     "friday": ["shukravar", "shukrawar", "friday", "fri", "शुक्रवार"],
@@ -112,7 +112,7 @@
     "confirm": ["haan", "han", "haa", "ha", "haan bhejo", "han bhejo", "bhejo", "bhej do", "bhej dena", "theek hai", "theek hai bhejo", "thik hai", "sahi hai", "ok", "okay", "ok send", "send", "yes", "हाँ", "हां", "हाँ भेजो", "भेज दो", "ठीक है"],
     "cancel": ["nahi", "nahin", "mat bhejo", "ruko", "ruk", "ruk jao", "rehne do", "cancel", "band karo", "रुको", "नहीं", "रहने दो"],
     "repeat": ["phir se", "phir se bolo", "dobara", "dubara", "ek baar aur", "repeat", "kya bola", "dobara bolo", "फिर से", "दोबारा"],
-    "fixSetVerbs": ["karo", "kar do", "kardo", "kijiye", "rakho", "likho", "kar de", "kar dena", "badlo", "change karo", "करो", "कर दो"],
+    "fixSetVerbs": ["karo", "kar do", "kardo", "kijiye", "rakho", "rakh do", "rakh de", "rakh dena", "likho", "likh do", "likh de", "likh dena", "kar de", "kar dena", "badlo", "change karo", "करो", "कर दो"],
     "addVerbs": ["jodo", "jod do", "add karo", "laga do", "lagao", "जोड़ो", "जोड़ दो"],
     "removeVerbs": ["hatao", "hata do", "nikalo", "nikal do", "delete", "mita do", "हटाओ", "हटा दो"],
     "_rule": "Fix patterns beat confirm and cancel. 'nahi, service 600 karo' is a fix.",

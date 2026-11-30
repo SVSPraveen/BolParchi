@@ -28,14 +28,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let lastLiveCallAt = 0;
 
 const liveGenerateJSON: GenerateJSONFn = async (opts) => {
-  // Pace live calls (~15 RPM free-tier limit on gemini-3.5-flash-lite)
+  // Pace live calls safely under 15 RPM free-tier limit on gemini-3.5-flash-lite
   const sinceLast = Date.now() - lastLiveCallAt;
-  if (lastLiveCallAt > 0 && sinceLast < 3200) {
-    await sleep(3200 - sinceLast);
+  if (lastLiveCallAt > 0 && sinceLast < 4300) {
+    await sleep(4300 - sinceLast);
   }
-  lastLiveCallAt = Date.now();
   let res = await generateJSON(opts);
-  for (const waitMs of [4000, 8000, 15000]) {
+  lastLiveCallAt = Date.now();
+  for (const waitMs of [6000, 12000, 20000]) {
     const isTransient =
       !res.ok &&
       (res.reason === 'timeout' ||
@@ -44,8 +44,8 @@ const liveGenerateJSON: GenerateJSONFn = async (opts) => {
         res.error?.includes('network'));
     if (res.ok || !isTransient) break;
     await sleep(waitMs);
-    lastLiveCallAt = Date.now();
     res = await generateJSON(opts);
+    lastLiveCallAt = Date.now();
   }
   return res;
 };
@@ -395,10 +395,8 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
           system: JUDGE_SYSTEM_PROMPT,
           user: JSON.stringify(judgePayload),
           schema: JudgeVerdictSchema,
-          model: 'gemini-3.5-flash-lite',
-          fallbackModel: null,
           thinkingLevel: 'HIGH',
-          timeoutMs: 12000,
+          timeoutMs: 25000,
           temperature: 0,
         });
 
@@ -427,7 +425,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
     'runs M3 LangGraph pipeline + POST /api/process end-to-end on hero and representative cases within p50<=4s / p95<=6s latency budget',
     async () => {
       // Allow free-tier RPM bucket to recover after earlier suites before measuring warm-up & latency
-      await sleep(5000);
+      await sleep(10000);
       // Warm up connection first (mirrors app-open warm-up ping)
       const warmRes = await processWarmGET(
         new Request('http://localhost/api/process?warm=1', {
@@ -438,7 +436,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
       expect(warmRes.status).toBe(200);
       const warmBody = await warmRes.json();
       expect(warmBody).toMatchObject({ ok: true, warmed: true });
-      await sleep(3000);
+      await sleep(4300);
 
       const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
       const graphRes = await runPipelineGraph(
@@ -454,7 +452,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
       expect(graphRes.totalMs).toBeLessThan(3500);
       console.info(`[M3 Live LangGraph G01] totalMs=${graphRes.totalMs}ms`);
 
-      await sleep(3500);
+      await sleep(4300);
 
       const latencySampleIds = ['G01', 'G02', 'G03', 'G05', 'G10', 'G14'] as const;
       const samplesMs: number[] = [];
@@ -492,7 +490,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
           expect(apiBody.slip.total).toBe(2150);
         }
         samplesMs.push(wallMs);
-        await sleep(3500);
+        await sleep(5000);
       }
 
       const sorted = [...samplesMs].sort((a, b) => a - b);
@@ -505,6 +503,6 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
       expect(p50).toBeLessThanOrEqual(4000);
       expect(p95).toBeLessThanOrEqual(6000);
     },
-    90_000,
+    120_000,
   );
 });

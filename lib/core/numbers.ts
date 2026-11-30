@@ -22,6 +22,7 @@ export function normalizeHindiScript(input: string): string {
     .replace(/[ā]/g, 'a')
     .replace(/[ī]/g, 'i')
     .replace(/[ū]/g, 'u')
+    .replace(/\u0933/g, '\u0932') // normalize Marathi/Devanagari ळ -> ल (e.g. मंगळवार -> मंगलवार)
     .replace(/\u093c/g, '') // strip Devanagari nukta (e.g. ज़ -> ज, ड़ -> ड, ढ़ -> ढ)
     .replace(/\u0901/g, '\u0902'); // normalize chandrabindu ँ -> anusvara ं
 }

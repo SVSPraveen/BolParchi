@@ -8,6 +8,7 @@ import {
   resolveDueDate,
   resolveWarrantyEndDate,
   toISTDateISO,
+  tryToISTDateISO,
 } from '@/lib/core/dates';
 
 const FIXED_NOW = goldenCases._meta.fixedNow; // '2026-11-30T14:30:00+05:30'
@@ -39,6 +40,7 @@ describe('dates.ts', () => {
     expect(resolveDueDate('shaniwar', FIXED_NOW)).toBe('2026-12-05');
     expect(resolveDueDate('itwar', FIXED_NOW)).toBe('2026-12-06');
     expect(resolveDueDate('रविवार', FIXED_NOW)).toBe('2026-12-06');
+    expect(resolveDueDate('मंगळवार', FIXED_NOW)).toBe('2026-12-01');
     expect(resolveDueDate('कल', FIXED_NOW)).toBe('2026-12-01');
     expect(resolveDueDate('30 tareekh', FIXED_NOW)).toBe('2026-11-30');
     expect(resolveDueDate('31 tareekh', FIXED_NOW)).toBe('2026-11-30');
@@ -63,5 +65,13 @@ describe('dates.ts', () => {
     expect(formatDueDayForSpeech('2026-12-07', FIXED_NOW)).toBe('7 Dec');
     expect(formatDisplayDate(FIXED_NOW)).toBe('30 Nov 2026');
     expect(formatDueDateForWhatsApp('2026-12-04')).toBe('Fri, 4 Dec 2026');
+  });
+
+  it('rejects impossible calendar dates even in full ISO timestamps with time/offset', () => {
+    expect(tryToISTDateISO('2026-02-30')).toBeNull();
+    expect(tryToISTDateISO('2026-02-30T10:00:00+05:30')).toBeNull();
+    expect(tryToISTDateISO('2026-02-29T10:00:00+05:30')).toBeNull();
+    expect(tryToISTDateISO('2026-04-31T00:00:00Z')).toBeNull();
+    expect(tryToISTDateISO('2028-02-29T10:00:00+05:30')).toBe('2028-02-29');
   });
 });

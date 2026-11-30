@@ -1,5 +1,10 @@
+import { nowIST } from '@/lib/core/dates';
 import { parseIntent } from '@/lib/core/intents';
-import { runPipeline, runVoiceAction } from '@/lib/core/pipeline';
+import {
+  lockAndBuildConfirmedSlip,
+  runPipeline,
+  runVoiceAction,
+} from '@/lib/core/pipeline';
 import { DEFAULT_WORKER_SETTINGS } from '@/lib/core/stage4-build';
 import { STRINGS } from '@/lib/i18n/strings';
 import type {
@@ -330,12 +335,38 @@ export function reduceSession(
         state.status === 'confirming'
           ? 1
           : 10;
+      if (event.provider === 'webspeech') {
+        return {
+          state: {
+            ...state,
+            provider: 'webspeech',
+            flowPendingSubmit: false,
+          },
+          effects: [
+            { type: 'CANCEL_TIMER', timer: 'flow_settle' },
+            { type: 'CANCEL_TIMER', timer: 'flow_countdown' },
+            { type: 'CANCEL_FLOW_PENDING' },
+          ],
+        };
+      }
+      const stopActiveMicEffects: SessionEffect[] = state.micActive
+        ? [
+            { type: 'ABORT_STT' },
+            { type: 'CANCEL_TIMER', timer: 'listening_max' },
+            { type: 'CANCEL_TIMER', timer: 'listening_silence' },
+            { type: 'WAKE_LOCK_RELEASE' },
+          ]
+        : [];
       return {
-        state: { ...state, provider: event.provider },
-        effects:
-          event.provider === 'flowfield'
-            ? [{ type: 'SET_FLOW_MIN_CHARS', minChars: flowMinChars }]
-            : [],
+        state: {
+          ...state,
+          provider: event.provider,
+          ...(state.micActive ? { micActive: false, autoMicBlocked: false } : {}),
+        },
+        effects: [
+          ...stopActiveMicEffects,
+          { type: 'SET_FLOW_MIN_CHARS', minChars: flowMinChars },
+        ],
       };
     }
 
@@ -1121,24 +1152,47 @@ export function reduceSession(
     }
 
     case 'CONFIRM_TAPPED': {
+      const currentSlip = state.slip ?? state.pipelineState?.verified?.slip;
       if (
         (state.status !== 'confirming' && state.status !== 'awaiting_reply') ||
         !state.pipelineState ||
+        !currentSlip ||
+        currentSlip.status === 'needs_input' ||
         state.question ||
         state.card?.canConfirm === false
       ) {
         return { state, effects: [] };
       }
       const confirmUtterance = 'Haan bhejo';
-      const preParsedIntent = parseIntent(confirmUtterance, state.slip, state.question);
+      const preParsedIntent = parseIntent(confirmUtterance, currentSlip, state.question);
+      const confirmNow = state.pipelineState.now || nowIST();
+      const effectiveSettings =
+        state.settings ?? state.pipelineState.settings ?? DEFAULT_WORKER_SETTINGS;
+      const locked = lockAndBuildConfirmedSlip(state.pipelineState, {
+        now: confirmNow,
+        settings: effectiveSettings,
+      });
       return {
         state: {
           ...state,
-          status: 'fixing',
+          status: 'sending',
           ttsActive: false,
           ttsSpeakId: null,
           micActive: false,
+          pipelineState: locked.state,
+          slip: locked.slip,
+          question: undefined,
+          card: locked.card,
+          built: locked.built,
+          spoken: locked.spoken,
+          trace: locked.trace,
           lastIntent: preParsedIntent,
+          lastReminder: locked.reminder,
+          whatsappFallback: {
+            url: locked.whatsappLink,
+            text: locked.whatsappText,
+            popupBlocked: false,
+          },
           errorMessage: null,
         },
         effects: [
@@ -1146,10 +1200,14 @@ export function reduceSession(
           { type: 'ABORT_STT' },
           { type: 'CANCEL_ALL_TIMERS' },
           {
-            type: 'RUN_VOICE_ACTION',
-            state: state.pipelineState,
-            utterance: confirmUtterance,
-            preParsedIntent,
+            type: 'SAVE_SENT_JOB',
+            slip: locked.slip,
+            ...(locked.reminder ? { reminder: locked.reminder } : {}),
+          },
+          {
+            type: 'OPEN_WHATSAPP',
+            url: locked.whatsappLink,
+            text: locked.whatsappText,
           },
         ],
       };

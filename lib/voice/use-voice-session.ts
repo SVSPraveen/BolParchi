@@ -697,8 +697,26 @@ export function useVoiceSession(): VoiceSessionViewModel {
   }, []);
 
   const confirmSlip = useCallback(() => {
-    driverRef.current?.dispatch({ type: 'CONFIRM_TAPPED' });
-  }, []);
+    const driver = driverRef.current;
+    if (!driver) return;
+    const currentSettings = driver.getState().settings;
+    if (
+      !currentSettings?.nextSlipNo ||
+      currentSettings.nextSlipNo === STRINGS.whatsapp.draftSlipNo
+    ) {
+      const localCfg = store.getSettings();
+      const merged = {
+        ...settingsRef.current,
+        nextSlipNo:
+          settingsRef.current.nextSlipNo &&
+          settingsRef.current.nextSlipNo !== STRINGS.whatsapp.draftSlipNo
+            ? settingsRef.current.nextSlipNo
+            : localCfg.nextSlipNo,
+      };
+      driver.dispatch({ type: 'SET_SETTINGS', settings: merged });
+    }
+    driver.dispatch({ type: 'CONFIRM_TAPPED' });
+  }, [store]);
 
   const startFix = useCallback(() => {
     telemetryTrackerRef.current?.setInputSource('voice');

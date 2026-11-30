@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { nowIST } from '@/lib/core/dates';
 import { parseIntent } from '@/lib/core/intents';
 import { applySlipPatch } from '@/lib/core/patch';
-import { verifySlip } from '@/lib/core/stage3-verify';
+import { shouldShowDetailAnswerInput, verifySlip } from '@/lib/core/stage3-verify';
 import {
   buildReceiptCard,
   buildReminder,
@@ -19,6 +19,7 @@ import {
   getBrowserDb,
   getJobAsSlipByIdFromDb,
   getSettingsFromDb,
+  peekNextSlipNoInDb,
   saveSentJobToDb,
 } from '@/lib/db/schema';
 import { STRINGS } from '@/lib/i18n/strings';
@@ -263,11 +264,12 @@ export default function SlipDetailPage() {
     const hasAllocatedSlipNo = Boolean(
       record.slip.slipNo && record.slip.slipNo !== STRINGS.whatsapp.draftSlipNo,
     );
-    let slipNo = record.slip.slipNo;
-    if (!hasAllocatedSlipNo) {
-      slipNo = await allocateNextSlipNoInDb(db, now);
-      store.allocateNextSlipNo(now);
-    }
+    const prePeekedSlipNo =
+      settings.nextSlipNo && settings.nextSlipNo !== STRINGS.whatsapp.draftSlipNo
+        ? settings.nextSlipNo
+        : store.peekNextSlipNo(now);
+    const slipNo = hasAllocatedSlipNo ? record.slip.slipNo! : prePeekedSlipNo;
+
     const lockedSlip = {
       ...record.slip,
       slipNo,
@@ -286,6 +288,28 @@ export default function SlipDetailPage() {
       whatsappLink: nextWa.whatsappLink,
       ...(nextReminder ? { reminder: nextReminder } : {}),
     };
+
+    // Open WhatsApp synchronously inside the user tap gesture before any await
+    if (typeof window !== 'undefined') {
+      const opened = window.open(nextWa.whatsappLink, '_blank', 'noopener,noreferrer');
+      setWhatsappPopupBlocked(opened === null);
+    }
+
+    setRecord({
+      ...record,
+      slip: lockedSlip,
+      built: nextBuilt,
+      reminder: nextReminder,
+      sync: 'synced',
+      savedAt: now,
+    });
+    setToast(STRINGS.sent.toast);
+    setTimeout(() => setToast(null), 2500);
+
+    if (!hasAllocatedSlipNo) {
+      await allocateNextSlipNoInDb(db, now);
+      store.allocateNextSlipNo(now);
+    }
 
     const createdMs = Date.parse(
       record.createdAt || record.slip.createdAt || record.savedAt,
@@ -311,21 +335,8 @@ export default function SlipDetailPage() {
       built: nextBuilt,
       reminder: nextReminder,
     });
-
-    setRecord({
-      ...record,
-      slip: lockedSlip,
-      built: nextBuilt,
-      reminder: nextReminder,
-      sync: 'synced',
-      savedAt: now,
-    });
-    if (typeof window !== 'undefined') {
-      const opened = window.open(nextWa.whatsappLink, '_blank', 'noopener,noreferrer');
-      setWhatsappPopupBlocked(opened === null);
-    }
-    setToast(STRINGS.sent.toast);
-    setTimeout(() => setToast(null), 2500);
+    const nextPeeked = await peekNextSlipNoInDb(db, now);
+    setSettings((prev) => ({ ...prev, nextSlipNo: nextPeeked }));
   };
 
   const isUnparsedDraft =
@@ -404,7 +415,7 @@ export default function SlipDetailPage() {
                 onSelect={(chipText) => void handleAnswerQuestion(chipText)}
                 showSkip={false}
               />
-              {pendingQuestion.chips.length === 0 ? (
+              {shouldShowDetailAnswerInput(pendingQuestion) ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();

@@ -645,15 +645,17 @@ describe('M4 Session State Machine & Driver', () => {
       expect(driver.getState().status).toBe('confirming');
       expect(driver.getState().slip?.total).toBe(2150);
 
-      // 2. REPEAT_TAPPED replays S01, CONFIRM_TAPPED locks & sends immediately
+      // 2. REPEAT_TAPPED replays S01, CONFIRM_TAPPED locks & sends SYNCHRONOUSLY in same tick without async applyReply
       driver.dispatch({ type: 'REPEAT_TAPPED' });
       expect(driver.getState().status).toBe('confirming');
       expect(tts.activeId()).toBe('repeat-spoken');
 
       driver.dispatch({ type: 'CONFIRM_TAPPED' });
-      await vi.advanceTimersByTimeAsync(0);
+      // Must have opened WhatsApp synchronously BEFORE any microtask/timer flush
       expect(openWhatsAppSpy).toHaveBeenCalledTimes(1);
       expect(driver.getState().status).toBe('sent');
+      expect(driver.getState().slip?.slipNo).toBe('BP-20261130-001');
+      await vi.advanceTimersByTimeAsync(0);
 
       // 3. Flow Speech Box settle + Ruko cancel in driver
       driver.dispatch({ type: 'RESET' });
@@ -790,6 +792,29 @@ describe('M4 Session State Machine & Driver', () => {
       expect(driver.getState().slip?.total).toBe(1350);
       expect(driver.getState().interimText).toBe('');
       expect(driver.getState().lastReplyText).toBe('250');
+      driver.dispose();
+    });
+
+    it('cancels pending flowAdapter settle timers when switching provider to webspeech', async () => {
+      const driver = createVoiceSessionDriver({
+        initialState: { provider: 'flowfield', trade: 'ac', settings: SETTINGS },
+        processTranscript: (input) =>
+          runPipeline(input, { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' }),
+      });
+
+      const flow = driver.getFlowAdapter();
+      flow.notifyInput('Sharma ji capacitor 450, service 500');
+      expect(driver.getState().status).toBe('listening');
+
+      // Switch to webspeech BEFORE 900ms settle fires
+      driver.dispatch({ type: 'SET_PROVIDER', provider: 'webspeech' });
+      expect(driver.getState().provider).toBe('webspeech');
+      expect(driver.getState().flowPendingSubmit).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(driver.getState().provider).toBe('webspeech');
+      expect(driver.getState().flowPendingSubmit).toBe(false);
+      expect(driver.getState().status).toBe('listening');
       driver.dispose();
     });
   });

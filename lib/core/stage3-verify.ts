@@ -492,6 +492,10 @@ export function verifySlip(params: {
   };
 }
 
+export function shouldShowDetailAnswerInput(question?: Question): boolean {
+  return Boolean(question && question.type !== 'total_conflict');
+}
+
 export async function stage3Verify(state: PipelineState): Promise<Partial<PipelineState>> {
   const started = performance.now();
   const verified = verifySlip({

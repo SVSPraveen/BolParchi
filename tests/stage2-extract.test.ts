@@ -394,4 +394,50 @@ describe('M2 Stage 2 Clerk (mock-model fixtures, provenance, retry, fallback)', 
       sourceText: 'paid today',
     });
   });
+
+  it('resolves Marathi मंगळवार and falls back to pending.sourceText for mixed-script dueText like मंगalwar को', async () => {
+    const u02Transcript =
+      'पटेल भाई दुकान नंबर 4, ceiling fan 2400, regulator badla, wiring 450, advance 1500 mila baaki mangalwar ko';
+
+    const marathiDueFixture = makeFixture({
+      customerName: 'पटेल भाई',
+      place: 'दुकान नंबर 4',
+      items: [
+        { name: 'Ceiling fan', kind: 'part', qty: 1, amount: 2400, sourceText: 'ceiling fan 2400' },
+        { name: 'Fan regulator', kind: 'part', qty: 1, amount: null, sourceText: 'regulator badla' },
+        { name: 'Wiring', kind: 'part', qty: 1, amount: 450, sourceText: 'wiring 450' },
+      ],
+      paidNow: 1500,
+      pending: { amount: null, dueText: 'मंगळवार', sourceText: 'baaki mangalwar ko' },
+    });
+    const marathiRes = await runWithMockClerk(
+      u02Transcript,
+      'electrician',
+      async <T>() => ({ ok: true, data: marathiDueFixture as unknown as T, ms: 20 }),
+    );
+    expect(marathiRes.verified?.slip.pending?.dueDate).toBe('2026-12-01');
+
+    const mixedScriptFixture = makeFixture({
+      ...marathiDueFixture,
+      pending: { amount: null, dueText: 'मंगalwar को', sourceText: 'baaki mangalwar ko' },
+    });
+    const mixedRes = await runWithMockClerk(
+      u02Transcript,
+      'electrician',
+      async <T>() => ({ ok: true, data: mixedScriptFixture as unknown as T, ms: 20 }),
+    );
+    expect(mixedRes.verified?.slip.pending?.dueDate).toBe('2026-12-01');
+
+    const ambiguousFixture = makeFixture({
+      customerName: 'Tiwari ji',
+      items: [{ name: 'MCB', kind: 'part', qty: 1, amount: 300, sourceText: 'MCB 300' }],
+      pending: { amount: 200, dueText: 'agle hafte', sourceText: 'kal wala agle hafte lena hai' },
+    });
+    const ambigRes = await runWithMockClerk(
+      'Tiwari ji MCB 300 agle hafte 200 lena hai',
+      'electrician',
+      async <T>() => ({ ok: true, data: ambiguousFixture as unknown as T, ms: 20 }),
+    );
+    expect(ambigRes.verified?.slip.pending?.dueDate).toBeNull();
+  });
 });

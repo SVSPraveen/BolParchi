@@ -380,4 +380,24 @@ describe('intents.ts, patch.ts, and stage4-build.ts', () => {
     expect(patchedG05.slip.items[0]?.confirmedAmount).toBe(4500);
     expect(patchedG05.slip.items[0]?.flags).toEqual([]);
   });
+
+  it('strips trailing polite/request verbs from fix.customer and escalates complex >3 word customer clauses to unknown (/api/patch)', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const g01State = await runDeterministicPipeline(g01.transcript!, 'ac');
+    const slip = g01State.verified!.slip;
+
+    const rakhDeYaar = parseIntent('bhai customer ka naam Patel sahab rakh de yaar', slip);
+    expect(rakhDeYaar.intent).toBe('fix.customer');
+    expect(rakhDeYaar.customerName).toBe('Patel sahab');
+
+    const likhDenaYaar = parseIntent('customer ka naam Mehta sahab likh dena yaar', slip);
+    expect(likhDenaYaar.intent).toBe('fix.customer');
+    expect(likhDenaYaar.customerName).toBe('Mehta sahab');
+
+    const complexClause = parseIntent(
+      'bhai customer ka naam Patel sahab jo andheri me rehte hain rakh de',
+      slip,
+    );
+    expect(complexClause.intent).toBe('unknown');
+  });
 });

@@ -366,13 +366,39 @@ export function parseIntent(
     /(?:^|[,\s])(?:(?:customer\s+(?:ka\s+)?)(?:naam|name)|naam|name|customer|नाम)\s+(.+)$/i,
   );
   if (customerMatch && !/\b(?:nahi|kya|kitna)\b|नहीं|क्या|कितना/i.test(customerMatch[1]!)) {
-    const cleanedCustomer = stripFixVerbs(customerMatch[1]!, FIX_SET_VERBS);
-    if (cleanedCustomer) {
+    let working = customerMatch[1]!.replace(/[,.;:!?]+$/g, '').trim();
+    const politeTailRe = /(?:^|\s)(?:yaar|yar|please|pls|zara|jara|na|abhi|यार|ज़रा|जरा)$/i;
+    const vocativeAfterVerbRe = /(?:^|\s)(?:bhai|bhaiya|sir|भाई|भैया)$/i;
+    const sortedFixVerbs = [...FIX_SET_VERBS].sort((a, b) => b.length - a.length);
+    let strippedRequestVerb = false;
+    for (let pass = 0; pass < 5; pass++) {
+      const prev = working;
+      working = working.replace(politeTailRe, '').trim();
+      if (strippedRequestVerb) {
+        working = working.replace(vocativeAfterVerbRe, '').trim();
+      }
+      const normWorking = normalizeHindiScript(working);
+      for (const v of sortedFixVerbs) {
+        const escaped = escapeRegex(v);
+        const tailVerbRe = new RegExp(`(?:^|\\s)${escaped}$`, 'i');
+        if (tailVerbRe.test(normWorking)) {
+          // Strip the equivalent trailing tokens from original-cased `working`
+          const verbWordCount = v.split(/\s+/).length;
+          const words = working.split(/\s+/);
+          working = words.slice(0, Math.max(0, words.length - verbWordCount)).join(' ').trim();
+          strippedRequestVerb = true;
+          break;
+        }
+      }
+      if (working === prev || !working) break;
+    }
+    const wordCount = working ? working.split(/\s+/).length : 0;
+    if (working && wordCount <= 3) {
       return {
         intent: 'fix.customer',
         raw,
         cleaned,
-        customerName: formatCustomerNameKeepHonorific(cleanedCustomer),
+        customerName: formatCustomerNameKeepHonorific(working),
       };
     }
   }
