@@ -20,7 +20,14 @@ const CANCEL_PHRASES = tradeGlossary.intents.cancel.map((p) => normalizeHindiScr
 const REPEAT_PHRASES = tradeGlossary.intents.repeat.map((p) => normalizeHindiScript(p));
 const FIX_SET_VERBS = tradeGlossary.intents.fixSetVerbs.map((p) => normalizeHindiScript(p));
 const ADD_VERBS = [...tradeGlossary.intents.addVerbs.map((p) => normalizeHindiScript(p)), 'add', 'daal do', 'dal do'];
-const REMOVE_VERBS = [...tradeGlossary.intents.removeVerbs.map((p) => normalizeHindiScript(p)), 'remove'];
+const REMOVE_VERBS = [
+  ...tradeGlossary.intents.removeVerbs.map((p) => normalizeHindiScript(p)),
+  'remove',
+  'hata de',
+  'hata dena',
+  'nikal de',
+  'nikal dena',
+];
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -68,7 +75,7 @@ function stripFixVerbs(text: string, verbs: string[]): string {
   return working.replace(/\s+/g, ' ').trim();
 }
 
-function matchItemInSlip(
+export function matchItemInSlip(
   phrase: string,
   slip: Slip | undefined,
   trade: Trade,

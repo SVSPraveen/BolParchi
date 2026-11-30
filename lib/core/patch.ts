@@ -1,6 +1,6 @@
 import { resolveDueDate, resolveWarrantyEndDate } from '@/lib/core/dates';
 import { matchGlossaryPhrase } from '@/lib/core/glossary';
-import { parseIntent } from '@/lib/core/intents';
+import { matchItemInSlip, parseIntent } from '@/lib/core/intents';
 import { verifySlip } from '@/lib/core/stage3-verify';
 import { buildStage4Output } from '@/lib/core/stage4-build';
 import { STRINGS } from '@/lib/i18n/strings';
@@ -471,12 +471,29 @@ export function patchApiOutputToIntent(
   slip?: Slip,
 ): ParsedIntent {
   const cleaned = raw.trim();
-  const findByIdOrName = () =>
-    slip?.items.find(
-      (it) =>
-        (apiOut.itemId && it.id === apiOut.itemId) ||
-        (apiOut.name && it.name.toLowerCase() === apiOut.name.toLowerCase()),
-    );
+  const trade = slip?.trade ?? 'other';
+
+  const resolveSlipItem = (): {
+    matched?: LineItem;
+    ambiguous?: LineItem[];
+    resolvedName?: string;
+  } => {
+    if (apiOut.itemId && slip) {
+      const byId = slip.items.find((it) => it.id === apiOut.itemId);
+      if (byId) {
+        return { matched: byId, resolvedName: byId.name };
+      }
+    }
+    if (apiOut.name) {
+      const res = matchItemInSlip(apiOut.name, slip, trade);
+      return {
+        matched: res.best,
+        ambiguous: res.ambiguous,
+        resolvedName: res.resolvedName,
+      };
+    }
+    return {};
+  };
 
   switch (apiOut.intent) {
     case 'confirm':
@@ -486,35 +503,73 @@ export function patchApiOutputToIntent(
     case 'repeat':
       return { intent: 'repeat', raw, cleaned };
     case 'set_amount': {
-      const matched = findByIdOrName();
+      const { matched, ambiguous, resolvedName } = resolveSlipItem();
+      if (ambiguous && ambiguous.length >= 2) {
+        return {
+          intent: 'fix.set_amount',
+          raw,
+          cleaned,
+          ...(apiOut.amount != null ? { amount: apiOut.amount } : {}),
+          ambiguousItems: ambiguous,
+        };
+      }
       return {
         intent: 'fix.set_amount',
         raw,
         cleaned,
-        ...(matched ? { itemId: matched.id, itemName: matched.name } : {}),
-        ...(apiOut.name && !matched ? { itemName: apiOut.name } : {}),
+        ...(matched
+          ? { itemId: matched.id, itemName: matched.name }
+          : resolvedName
+            ? { itemName: resolvedName }
+            : apiOut.name
+              ? { itemName: apiOut.name }
+              : {}),
         ...(apiOut.amount != null ? { amount: apiOut.amount } : {}),
       };
     }
-    case 'add_item':
+    case 'add_item': {
+      const glossaryMatch = apiOut.name ? matchGlossaryPhrase(apiOut.name, trade) : null;
+      const canonicalName = glossaryMatch?.best.canonical ?? apiOut.name;
       return {
         intent: 'fix.add_item',
         raw,
         cleaned,
-        ...(apiOut.name ? { itemName: apiOut.name } : {}),
+        ...(canonicalName ? { itemName: canonicalName } : {}),
         ...(apiOut.amount != null ? { amount: apiOut.amount } : {}),
       };
+    }
     case 'remove_item': {
-      const matched = findByIdOrName();
+      const { matched, ambiguous, resolvedName } = resolveSlipItem();
+      if (ambiguous && ambiguous.length >= 2) {
+        return {
+          intent: 'fix.remove_item',
+          raw,
+          cleaned,
+          ambiguousItems: ambiguous,
+        };
+      }
       return {
         intent: 'fix.remove_item',
         raw,
         cleaned,
-        ...(matched ? { itemId: matched.id, itemName: matched.name } : {}),
-        ...(apiOut.name && !matched ? { itemName: apiOut.name } : {}),
+        ...(matched
+          ? { itemId: matched.id, itemName: matched.name }
+          : resolvedName
+            ? { itemName: resolvedName }
+            : apiOut.name
+              ? { itemName: apiOut.name }
+              : {}),
       };
     }
     case 'set_pending':
+      if (apiOut.amount == null && apiOut.dueText) {
+        return {
+          intent: 'fix.due',
+          raw,
+          cleaned,
+          dueText: apiOut.dueText,
+        };
+      }
       return {
         intent: 'fix.pending',
         raw,

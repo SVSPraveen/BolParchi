@@ -228,23 +228,48 @@ export function buildWhatsAppMessage(
   const footerBase = formatTemplate(STRINGS.whatsapp.footer, { workerName });
   const footerLine = workerPhone ? `${footerBase} · ${workerPhone}` : footerBase;
 
-  const blocks: string[] = [
-    [
-      `🧾 *Job Slip ${slipNo}* · ${businessName}`,
-      customerLine,
-      dateLine,
-    ].join('\n'),
-    [
-      ...itemLines,
-      STRINGS.whatsapp.divider,
-      totalLine,
-      ...(paymentLine ? [paymentLine] : []),
-    ].join('\n'),
-    ...(warrantyLine ? [warrantyLine] : []),
-    footerLine,
-  ];
+  const headerLine = formatTemplate(STRINGS.whatsapp.header, { slipNo, businessName });
+  const renderBlocks = (lines: string[]): string => {
+    const blocks: string[] = [
+      [headerLine, customerLine, dateLine].join('\n'),
+      [
+        ...lines,
+        STRINGS.whatsapp.divider,
+        totalLine,
+        ...(paymentLine ? [paymentLine] : []),
+      ].join('\n'),
+      ...(warrantyLine ? [warrantyLine] : []),
+      footerLine,
+    ];
+    return blocks.join('\n\n');
+  };
 
-  let whatsappText = blocks.join('\n\n');
+  let whatsappText = renderBlocks(itemLines);
+  if (whatsappText.length > 1000 && itemLines.length > 0) {
+    // Collapse middle items first so total, payment, warranty, and footer survive intact
+    const totalCount = itemLines.length;
+    for (let kept = totalCount - 1; kept >= 0; kept--) {
+      const omitted = totalCount - kept;
+      const headCount = Math.ceil(kept / 2);
+      const tailCount = kept - headCount;
+      const summaryLine = formatTemplate(STRINGS.whatsapp.collapsedItems, {
+        count: omitted,
+      });
+      const candidateLines = [
+        ...itemLines.slice(0, headCount),
+        summaryLine,
+        ...(tailCount > 0 ? itemLines.slice(totalCount - tailCount) : []),
+      ];
+      const candidate = renderBlocks(candidateLines);
+      if (candidate.length <= 1000) {
+        whatsappText = candidate;
+        break;
+      }
+      if (kept === 0) {
+        whatsappText = candidate;
+      }
+    }
+  }
   if (whatsappText.length > 1000) {
     whatsappText = whatsappText.slice(0, 997) + '...';
   }

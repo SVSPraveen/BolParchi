@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import goldenCases from '@/data/golden_cases.json';
-import { parseIntent } from '@/lib/core/intents';
-import { applySlipPatch, applyVoiceReply } from '@/lib/core/patch';
+import { parseIntent, matchItemInSlip } from '@/lib/core/intents';
+import { applySlipPatch, applyVoiceReply, patchApiOutputToIntent } from '@/lib/core/patch';
 import { stage1Clean } from '@/lib/core/stage1-clean';
 import { stage2Rules } from '@/lib/core/stage2-rules';
 import { stage3Verify } from '@/lib/core/stage3-verify';
-import { buildSentConfirmation, buildStage4Output, stage4Build } from '@/lib/core/stage4-build';
+import {
+  buildSentConfirmation,
+  buildStage4Output,
+  buildWhatsAppMessage,
+  stage4Build,
+} from '@/lib/core/stage4-build';
+import { STRINGS } from '@/lib/i18n/strings';
 import type { PipelineState, Slip } from '@/lib/core/types';
 
 const NOW = goldenCases._meta.fixedNow;
@@ -63,6 +69,10 @@ describe('intents.ts, patch.ts, and stage4-build.ts', () => {
     const removeWithKaro = parseIntent('gas delete karo', slip);
     expect(removeWithKaro.intent).toBe('fix.remove_item');
     expect(removeWithKaro.itemName).toBe('Gas top-up');
+
+    const removeWithHataDe = parseIntent('gas hata de', slip);
+    expect(removeWithHataDe.intent).toBe('fix.remove_item');
+    expect(removeWithHataDe.itemName).toBe('Gas top-up');
 
     const addWithVerb = parseIntent('aur 150 ka washer laga do', { ...slip, trade: 'plumber' });
     expect(addWithVerb.intent).toBe('fix.add_item');
@@ -214,5 +224,108 @@ describe('intents.ts, patch.ts, and stage4-build.ts', () => {
     expect(buildSentConfirmation(withDueSlip, NOW).display).toBe(
       'Bhej diya. Friday ko 400 yaad dila dunga.',
     );
+  });
+
+  it('uses STRINGS.whatsapp header and collapses middle items before 1,000-char WhatsApp limit while preserving total and footer', () => {
+    expect((STRINGS.whatsapp as Record<string, unknown>).header).toBeDefined();
+    expect((STRINGS.whatsapp as Record<string, unknown>).collapsedItems).toBeDefined();
+
+    const manyItems = Array.from({ length: 45 }, (_, i) => ({
+      id: `item-${i + 1}`,
+      kind: 'part' as const,
+      name: `Replacement component number ${i + 1}`,
+      qty: 1,
+      amount: 100 + i,
+      flags: [],
+    }));
+    const bigSlip: Slip = {
+      id: 's-big',
+      slipNo: 'BP-20261130-099',
+      status: 'draft',
+      createdAt: NOW,
+      updatedAt: NOW,
+      trade: 'ac',
+      customer: { name: 'Sharma ji', phone: null },
+      place: 'Flat 402',
+      vehicle: null,
+      items: manyItems,
+      statedTotal: null,
+      total: 5490,
+      totalDerived: true,
+      paid: 4990,
+      pending: { amount: 500, dueDate: '2026-12-04' },
+      warranty: { months: 3, days: null, endDate: '2027-02-28', scope: null },
+      flags: [],
+      transcript: { raw: '', clean: '', provider: 'demo', quality: 1 },
+      sync: 'local_only',
+    };
+
+    const { whatsappText } = buildWhatsAppMessage(bigSlip, NOW, SETTINGS);
+    expect(whatsappText.length).toBeLessThanOrEqual(1000);
+    expect(whatsappText).toContain('🧾 *Job Slip BP-20261130-099* · Ramesh AC Repair');
+    expect(whatsappText).toContain('• Replacement component number 1 ₹100');
+    expect(whatsappText).toContain('more items');
+    expect(whatsappText).toContain('*Total ₹5,490*');
+    expect(whatsappText).toContain('Mila ₹4,990 · *Baaki ₹500* (Fri, 4 Dec 2026)');
+    expect(whatsappText).toContain('🛡️ Warranty: 3 mahine (till 28 Feb 2027)');
+    expect(whatsappText).toContain('Dhanyavaad! — Ramesh · 9800000010');
+  });
+
+  it('reuses exported matchItemInSlip in patchApiOutputToIntent for fuzzy names and ambiguousItems', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const g01State = await runDeterministicPipeline(g01.transcript!, 'ac');
+    const slip = g01State.verified!.slip;
+
+    expect(typeof matchItemInSlip).toBe('function');
+
+    const fuzzySet = patchApiOutputToIntent(
+      { intent: 'set_amount', name: 'service', amount: 650 },
+      'service wala 650 kar de bhai',
+      slip,
+    );
+    expect(fuzzySet.itemId).toBe('item-3');
+    expect(fuzzySet.itemName).toBe('Service charge');
+    expect(applySlipPatch(slip, fuzzySet, NOW).slip.items[2]?.amount).toBe(650);
+
+    const aliasSet = patchApiOutputToIntent(
+      { intent: 'set_amount', name: 'kapasiter', amount: 400 },
+      'kapasiter 400 kar de bhai',
+      slip,
+    );
+    expect(aliasSet.itemId).toBe('item-1');
+    expect(aliasSet.itemName).toBe('Capacitor');
+
+    const pipeSlip: Slip = {
+      ...slip,
+      items: [
+        { id: 'item-1', kind: 'part', name: 'Copper pipe', qty: 1, amount: 800, flags: [] },
+        { id: 'item-2', kind: 'part', name: 'Drain pipe', qty: 1, amount: 250, flags: [] },
+      ],
+    };
+    const ambigSet = patchApiOutputToIntent(
+      { intent: 'set_amount', name: 'pipe', amount: 400 },
+      'pipe wala charge 400 karo',
+      pipeSlip,
+    );
+    expect(ambigSet.ambiguousItems?.map((i) => i.name)).toEqual(['Copper pipe', 'Drain pipe']);
+    const ambigOutcome = applySlipPatch(pipeSlip, ambigSet, NOW);
+    expect(ambigOutcome.patched).toBe(false);
+    expect(ambigOutcome.ambiguousQuestion?.display).toBe('Kaunsa, Copper pipe ya Drain pipe?');
+
+    const ambigRem = patchApiOutputToIntent(
+      { intent: 'remove_item', name: 'pipe' },
+      'pipe wala hata do list se',
+      pipeSlip,
+    );
+    expect(ambigRem.ambiguousItems?.map((i) => i.name)).toEqual(['Copper pipe', 'Drain pipe']);
+
+    const pendingDueOnly = patchApiOutputToIntent(
+      { intent: 'set_pending', amount: null, dueText: 'Monday' },
+      'pending Monday ko le lenge',
+      slip,
+    );
+    const duePatched = applySlipPatch(slip, pendingDueOnly, NOW);
+    expect(duePatched.patched).toBe(true);
+    expect(duePatched.slip.pending?.dueDate).toBe('2026-12-07');
   });
 });

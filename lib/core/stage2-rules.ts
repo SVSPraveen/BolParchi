@@ -197,13 +197,13 @@ function stripPhoneNumbers(text: string): string {
     .trim();
 }
 
-function capitalizeFirst(str: string): string {
+export function capitalizeFirst(str: string): string {
   const trimmed = str.trim();
   if (!trimmed) return trimmed;
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-function formatCustomerName(tokens: string[]): string {
+export function formatCustomerName(tokens: string[]): string {
   if (tokens.length === 0) return '';
   const lastIdx = tokens.length - 1;
   return tokens
@@ -262,7 +262,7 @@ function splitIntoClauses(text: string): string[] {
   return refined;
 }
 
-function classifyPlaceOrVehicle(
+export function classifyPlaceOrVehicle(
   slice: string,
   trade: Trade,
 ): { place: string | null; vehicle: string | null } {
@@ -506,6 +506,23 @@ function extractDuePhraseFromClause(clause: string): string | null {
   return null;
 }
 
+export function canonicalizeWarrantyScope(
+  rawScope: string | null | undefined,
+  trade: Trade,
+): string | null {
+  if (!rawScope) return null;
+  const cleanedRaw = rawScope
+    .replace(/\b(?:pe|par|only|sirf|ki|ka|ke)\b|पे|पर|के\s*लिए/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanedRaw) return null;
+  const scopeEntities = findEntitiesInText(cleanedRaw, trade);
+  if (scopeEntities.length > 0) {
+    return scopeEntities[0]!.canonical;
+  }
+  return capitalizeFirst(cleanedRaw);
+}
+
 function extractWarrantyFromClause(
   clause: string,
   trade: Trade,
@@ -545,7 +562,6 @@ function extractWarrantyFromClause(
   }
 
   // Extract scope (e.g., "1 mahina warranty chain pe", "warranty on compressor")
-  let scope: string | null = null;
   const scopeAfterPeMatch = clause.match(
     /(?:warranty|warrenty|guarantee|वारंटी|गारंटी)\s+(.+?)\s+(?:pe|par|ke\s+liye|पे|पर|के\s+लिए)(?=$|[\s,.;:!?])/i,
   );
@@ -558,20 +574,7 @@ function extractWarrantyFromClause(
   const rawScope =
     scopeAfterPeMatch?.[1] ?? scopeAfterOnMatch?.[1] ?? scopeBeforePeMatch?.[1] ?? null;
 
-  if (rawScope) {
-    const scopeEntities = findEntitiesInText(rawScope, trade);
-    if (scopeEntities.length > 0) {
-      scope = scopeEntities[0]!.canonical;
-    } else {
-      const cleanedScope = rawScope
-        .replace(/\b(?:ki|ka|ke|only|sirf)\b/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (cleanedScope) {
-        scope = capitalizeFirst(cleanedScope);
-      }
-    }
-  }
+  const scope = canonicalizeWarrantyScope(rawScope, trade);
 
   const endDate = resolveWarrantyEndDate({ months, days }, now);
   return {

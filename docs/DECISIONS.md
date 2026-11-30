@@ -28,7 +28,7 @@ Environment tested: **Windows (`win32-x64`)**, **Node `v26.7.0`**, **npm `11.19.
 
 The following refinements were agreed and applied across `docs/02_VOICE_UX_SPEC.md`, `docs/03_ARCHITECTURE.md`, and `docs/04_PIPELINE_SPEC.md` before M1 implementation:
 
-1. **Default LLM Provider:** `LLM_PROVIDER=gemini` (`gemini-2.5-flash` / `gemini-2.0-flash`), keeping `lib/llm` pluggable for Anthropic and OpenAI.
+1. **Default LLM Provider:** `LLM_PROVIDER=gemini` with primary `LLM_MODEL=gemini-3.5-flash-lite` (`thinkingConfig: { thinkingLevel: 'MINIMAL' }`, `responseJsonSchema: z.toJSONSchema(...)`) and fallback `gemini-3.1-flash-lite` (`MINIMAL`) on `429`/`503`/timeout within the 3.5 s Clerk budget before falling back to `stage2-rules`, keeping `lib/llm` pluggable for Anthropic and OpenAI. (Retired/404 `gemini-2.5-*` and `gemini-2.0-flash` are not used; `gemini-3.5-flash-lite` with `thinkingLevel: 'HIGH'` is used for LLM-as-a-judge in live evals.)
 2. **Plausibility & Magnitude-Slip Thresholds:**
    - `possible_magnitude_slip` (blocking, S05): `(amount >= 2 * max || amount <= min / 2)` AND (`(amount % 10 === 0 && inBand(amount / 10)) || inBand(amount * 10)`).
    - `out_of_typical_range` (blocking): not a magnitude slip AND `(amount > 3 * max || amount < min / 3)`.
@@ -61,3 +61,14 @@ Open `https://<your-deployment>.vercel.app/spike` on the demo Android phone in C
 - `npm run test:golden`: **Passed** (4/4 dataset integrity tests).
 - `npm run build` (`next build`): **Passed** (`/` and `/spike` statically prerendered).
 - Desktop headless Chrome (`360x800`) audit + probe smoke: **Passed** (`/` and `/spike` zero console/page errors, zero `< 14 px` text, zero `< 56 px` touch targets, Probe 3 conflict cleanup & mic release, Probe 4 `InputEvent` + `compositionend` 900 ms settle, Probe 5 SW activation + offline reload).
+
+---
+
+## 4. M2 LLM Model Selection & Structured Output Probe (2026-11-30)
+
+- Live probe against `https://generativelanguage.googleapis.com/v1beta` with `x-goog-api-key`:
+  - `gemini-2.5-*` returns `404` (retired/unavailable for new calls on this key); `gemini-3-flash-preview` is capped at 20 RPD free-tier.
+  - `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` both support `generateContent` with `responseMimeType: 'application/json'`, `responseJsonSchema: z.toJSONSchema(...)`, and `thinkingConfig: { thinkingLevel: 'MINIMAL' | 'HIGH' }` (~1.0–1.5 s latency). Passing `thinkingBudget: 0` on `gemini-3.5-flash-lite` or `responseSchema` with `$schema` fails with `400`, so `lib/llm/gemini.ts` uses `responseJsonSchema` + `thinkingConfig.thinkingLevel`.
+  - Gemini thinking-mode responses can include `{ thought: true }` parts alongside the JSON answer; `lib/llm/gemini.ts` filters out `part.thought` parts before JSON parsing.
+  - `lib/llm/openai.ts` transforms optional fields (`required` = all keys + nullable coercion + stripping `$schema`/range keywords for `strict: true`) and restores `undefined` for coerced non-nullable optionals before Zod validation.
+  - `npm run test:live` is gated behind `RUN_LIVE_TESTS=1` (skipped cleanly in `npm run verify` and when no API key is configured) with ~400 ms pacing between live calls.

@@ -271,6 +271,8 @@ export const STRINGS = {
   },
   whatsapp: {
     draftSlipNo: 'DRAFT',
+    header: '🧾 *Job Slip {slipNo}* · {businessName}',
+    collapsedItems: '• ... +{count} more items',
     divider: '━━━━━━━━',
     totalLine: '*Total ₹{total}*',
     totalUnknown: '*Total ?*',

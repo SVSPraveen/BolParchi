@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:golden": "vitest run tests/golden.test.ts",
+    "test:live": "node scripts/run-live-tests.mjs",
     "verify": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {

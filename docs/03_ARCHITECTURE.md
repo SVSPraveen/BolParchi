@@ -10,7 +10,7 @@ Use the LLM for *understanding* and deterministic code for *money, dates and saf
 | Orchestration | `@langchain/langgraph` (JS) | Parent graph + 4 subgraphs. Fallback: plain `runPipeline()` with identical stage functions |
 | Validation | Zod | One schema per stage boundary |
 | Storage | Dexie (IndexedDB) | `jobs`, `audio`, `outbox`, `reminders`, `events`, `settings` |
-| LLM | Adapter in `lib/llm` | `LLM_PROVIDER=gemini | anthropic | openai` (default `gemini`: `gemini-2.5-flash` / `gemini-2.0-flash`). Pick a fast, cheap model; latency matters more than IQ here |
+| LLM | Adapter in `lib/llm` | `LLM_PROVIDER=gemini | anthropic | openai` (default `gemini`: `gemini-3.5-flash-lite` `MINIMAL` primary, `gemini-3.1-flash-lite` fallback within 3.5 s). Pick a fast, cheap model; latency matters more than IQ here |
 | Speech in | Wispr Flow dictation, Web Speech API, MediaRecorder | See section 5 |
 | Speech out | `speechSynthesis` (hi-IN voice) | Voice availability varies; check in M0 |
 | Tests | Vitest (unit + golden), optional Playwright | `npm run test:golden` runs `data/golden_cases.json` |
@@ -172,7 +172,7 @@ generateJSON<T>(opts: {
   temperature: 0;
 }): Promise<{ ok: true; data: T; ms: number } | { ok: false; reason: 'timeout' | 'invalid' | 'error' }>
 ```
-Use each provider's native structured output (Gemini `responseSchema`, Anthropic tool use, OpenAI `json_schema`). Env: `LLM_PROVIDER`, `LLM_MODEL`, provider API key. Never send API keys to the browser. Never log transcripts on the server (redact in logs).
+Use each provider's native structured output (Gemini `responseJsonSchema`, Anthropic tool use, OpenAI `json_schema`). Env: `LLM_PROVIDER`, `LLM_MODEL`, provider API key. Never send API keys to the browser. Never log transcripts on the server (redact in logs).
 
 ## 9. Security and privacy
 - Stateless API routes: no database, no transcript logging. Customer names and phones stay on the device.
