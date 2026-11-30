@@ -364,6 +364,10 @@ export function BolParchiApp() {
             onSkip={cancelSession}
             showSkip={true}
           />
+
+          {session.autoMicBlocked ? (
+            <Toast message={STRINGS.voice.autoMicBlockedHint} tone="info" />
+          ) : null}
         </section>
       ) : null}
 

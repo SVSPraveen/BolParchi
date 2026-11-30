@@ -144,7 +144,7 @@ export async function generateGeminiJSON<T>(
   const deadline = startedAt + Math.max(50, opts.timeoutMs);
 
   const primaryBudget = fallbackModel
-    ? Math.max(30, Math.floor(opts.timeoutMs * 0.65))
+    ? Math.max(30, Math.floor(opts.timeoutMs * 0.75))
     : opts.timeoutMs;
 
   const first = await callGeminiOnce(

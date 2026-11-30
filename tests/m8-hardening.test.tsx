@@ -52,6 +52,35 @@ describe('M8 Hardening, Warm-up & Failure Mode Fallbacks (doc 03 §10)', () => {
     );
     expect(noKeyRes.status).toBe(200);
     expect(await noKeyRes.json()).toMatchObject({ ok: true, warmed: false });
+
+    // Falls back to secondary model if primary returns 429 during warm=1
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.LLM_MODEL = 'gemini-3.5-flash-lite';
+    process.env.GEMINI_API_KEY = 'warm-test-key';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+          }),
+          { status: 200 },
+        ),
+      ) as unknown as typeof fetch;
+    try {
+      const fallbackWarmRes = await processGET(
+        new Request('http://localhost/api/process?warm=1', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '203.0.113.11' },
+        }),
+      );
+      expect(fallbackWarmRes.status).toBe(200);
+      expect(await fallbackWarmRes.json()).toMatchObject({ ok: true, warmed: true });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it('doc 03 §10.1: retries once on invalid JSON and falls back to low_confidence ruleExtract on timeout', async () => {
@@ -194,6 +223,23 @@ describe('M8 Hardening, Warm-up & Failure Mode Fallbacks (doc 03 §10)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(driver.getState().status).toBe('confirming');
     expect(driver.getState().slip?.total).toBe(2150);
+
+    // Asking state with mic blocked preserves tap chips and surfaces autoMicBlockedHint
+    const askingBlocked = reduceSession(
+      {
+        ...createInitialSessionState({ provider: 'webspeech' }),
+        status: 'asking',
+        micActive: true,
+      },
+      {
+        type: 'STT_ERROR',
+        code: 'not-allowed',
+        message: STRINGS.error.mic,
+      },
+    );
+    expect(askingBlocked.state.autoMicBlocked).toBe(true);
+    expect(askingBlocked.state.showTapChips).toBe(true);
+    expect(askingBlocked.state.errorMessage).toBe(STRINGS.voice.autoMicBlockedHint);
 
     driver.dispose();
   });

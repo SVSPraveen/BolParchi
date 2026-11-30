@@ -79,10 +79,9 @@ export async function GET(req: Request): Promise<NextResponse> {
     system: 'Return {"ok":true}. JSON only.',
     user: 'ping',
     schema: WarmPingSchema,
-    timeoutMs: 2000,
+    timeoutMs: 2500,
     temperature: 0,
     thinkingLevel: 'MINIMAL',
-    fallbackModel: null,
   });
 
   return NextResponse.json(
