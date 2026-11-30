@@ -44,6 +44,19 @@ export const STRINGS = {
   empty: {
     home: 'Pehla parchi banane ke liye dabake bolo',
   },
+  voice: {
+    flowSending: 'Bhej raha hoon...',
+    flowCancel: 'Ruko',
+    micZeroLevelHint: 'Mic band hai? Phone ko paas rakho.',
+    noisyGiveUpHint: 'Thoda door jaake bolo',
+    networkFallbackRecorded: 'Net kamzor hai, awaaz record ho rahi hai.',
+    autoMicBlockedHint: 'Bolne ke liye mic button dabao ya neeche button chuno.',
+    whatsappPopupBlocked: 'WhatsApp apne aap nahi khula. Neeche button dabao.',
+    whatsappOpenAction: 'WhatsApp kholo',
+    whatsappCopyAction: 'Slip copy karo',
+    micUnsupported: 'Is browser me voice mic available nahi hai. Flow box use karo.',
+    recordingFailed: 'Audio record nahi ho paya. Dobara koshish karo.',
+  },
   home: {
     m0Badge: 'M0 Foundation Ready',
     m0Headline: 'Real-phone capability spike ready hai.',

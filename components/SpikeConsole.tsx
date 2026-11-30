@@ -13,12 +13,16 @@ import {
 import { STRINGS } from '@/lib/i18n/strings';
 import type {
   BrowserSpeechRecognition,
-  BrowserSpeechRecognitionConstructor,
   BrowserSpeechRecognitionErrorEvent,
   BrowserSpeechRecognitionEvent,
   NavigatorWithStandalone,
-  WindowWithSpeech,
 } from '@/lib/voice/browser-types';
+import {
+  chooseRecorderMimeType,
+  getSpeechRecognitionCtor,
+  NOISE_CONTROL_AUDIO_CONSTRAINTS,
+  vibratePattern,
+} from '@/lib/voice/device';
 import {
   getPwaInstallState,
   initPwaInstallListener,
@@ -112,23 +116,6 @@ const CONFLICT_SPEECH_ERRORS = new Set([
   'not-allowed',
   'service-not-allowed',
 ]);
-
-function getSpeechRecognitionCtor(): BrowserSpeechRecognitionConstructor | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as WindowWithSpeech;
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
-
-function chooseMimeType(): string | undefined {
-  if (typeof MediaRecorder === 'undefined') return undefined;
-  const candidates = [
-    'audio/webm;codecs=opus',
-    'audio/webm',
-    'audio/mp4',
-    'audio/ogg;codecs=opus',
-  ];
-  return candidates.find((type) => MediaRecorder.isTypeSupported(type));
-}
 
 function nowTimeStamp(): string {
   return new Date().toISOString().slice(11, 23);
@@ -748,11 +735,7 @@ export function SpikeConsole() {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          noiseSuppression: true,
-          echoCancellation: true,
-          autoGainControl: true,
-        },
+        audio: NOISE_CONTROL_AUDIO_CONSTRAINTS,
       });
 
       if (p3SessionIdRef.current !== sessionId) {
@@ -775,7 +758,7 @@ export function SpikeConsole() {
       setP3Stats((prev) => ({ ...prev, trackSettings: settingsSummary }));
       appendP3Log(`getUserMedia OK: ${settingsSummary}`);
 
-      const mimeType = chooseMimeType();
+      const mimeType = chooseRecorderMimeType();
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream);
@@ -1060,7 +1043,7 @@ export function SpikeConsole() {
       setVibrateLog((prev) => [`${nowTimeStamp()} ${label}: unsupported`, ...prev].slice(0, 10));
       return;
     }
-    const ok = navigator.vibrate(pattern);
+    const ok = vibratePattern(pattern);
     setVibrateLog((prev) =>
       [`${nowTimeStamp()} ${label} -> returned ${String(ok)}`, ...prev].slice(0, 10),
     );
