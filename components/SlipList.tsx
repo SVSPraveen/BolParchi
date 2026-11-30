@@ -40,10 +40,18 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
 
       <ul className="flex flex-col gap-2.5">
         {slips.map((rec) => {
+          const isUnparsedDraft =
+            rec.slip.status === 'draft' && rec.slip.items.length === 0;
+          const isQueued = rec.sync === 'queued' || rec.slip.sync === 'queued';
+          const isSyncedReady =
+            rec.sync === 'synced' &&
+            (rec.slip.status === 'confirmed' || rec.slip.status === 'needs_input');
+
           const customer = rec.slip.customer.name || STRINGS.spoken.defaultCustomer;
           const placeParts = [rec.slip.place, rec.slip.vehicle].filter(Boolean);
-          const subtitle =
-            placeParts.length > 0
+          const subtitle = isUnparsedDraft
+            ? (rec.transcript || rec.slip.transcript.raw || customer)
+            : placeParts.length > 0
               ? `${customer} · ${placeParts.join(' · ')}`
               : customer;
           const pendingAmt = rec.slip.pending?.amount ?? null;
@@ -54,6 +62,7 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
           return (
             <li
               key={rec.id}
+              data-testid={`slip-list-item-${rec.id}`}
               className="parchi-card flex min-h-[72px] items-stretch justify-between gap-2 pl-3 pr-1 py-1"
             >
               <Link
@@ -61,9 +70,21 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
                 aria-label={STRINGS.home.openSlipAria.replace('{name}', customer)}
                 className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center py-1.5"
               >
-                <p className="font-hand truncate text-[20px] font-bold leading-tight text-[#14329E]">
-                  {subtitle}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-hand truncate text-[20px] font-bold leading-tight text-[#14329E]">
+                    {subtitle}
+                  </p>
+                  {isQueued || isUnparsedDraft ? (
+                    <span className="rounded-full border border-[#7A4100] bg-[#FFC53D] px-2.5 py-0.5 text-sm font-extrabold text-[#7A4100]">
+                      {STRINGS.home.offlineDraftBadge}
+                    </span>
+                  ) : isSyncedReady ? (
+                    <span className="rounded-full bg-[#0B7A4B] px-2.5 py-0.5 text-sm font-extrabold text-white">
+                      {STRINGS.home.slipReadyBadge}
+                    </span>
+                  ) : null}
+                </div>
+
                 <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
                   <span className="font-hand tabular-nums text-[22px] font-bold leading-none text-[#14329E]">
                     {rec.slip.total !== null
@@ -85,17 +106,24 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
                       )}
                     </span>
                   ) : null}
+                  {rec.audioId || rec.slip.audioId ? (
+                    <span className="text-sm font-bold text-[#14329E]">
+                      {STRINGS.home.audioSavedBadge}
+                    </span>
+                  ) : null}
                 </div>
               </Link>
 
-              <button
-                type="button"
-                onClick={() => onReadSlip(rec)}
-                aria-label={STRINGS.home.readSlipAria.replace('{name}', customer)}
-                className="flex min-h-[56px] min-w-[56px] shrink-0 items-center justify-center text-[22px] text-[#14329E] active:opacity-70"
-              >
-                🔊
-              </button>
+              {!isUnparsedDraft ? (
+                <button
+                  type="button"
+                  onClick={() => onReadSlip(rec)}
+                  aria-label={STRINGS.home.readSlipAria.replace('{name}', customer)}
+                  className="flex min-h-[56px] min-w-[56px] shrink-0 items-center justify-center text-[22px] text-[#14329E] active:opacity-70"
+                >
+                  🔊
+                </button>
+              ) : null}
             </li>
           );
         })}

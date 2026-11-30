@@ -26,6 +26,9 @@ export interface SavedSlipRecord {
   built?: BuiltOutput;
   reminder?: Reminder;
   audioDataUrl?: string;
+  audioId?: string;
+  transcript?: string;
+  sync?: 'local_only' | 'queued' | 'synced';
   savedAt: string;
 }
 
@@ -41,6 +44,7 @@ export interface DraftRecord {
 export interface ReminderRecord extends Reminder {
   slipNo: string;
   settled?: boolean;
+  dismissed?: boolean;
 }
 
 export interface StorageLike {
@@ -280,6 +284,7 @@ export function createLocalStore(explicitStorage?: StorageLike): LocalStore {
     return listReminders().filter(
       (rem) =>
         !rem.settled &&
+        !rem.dismissed &&
         rem.amount > 0 &&
         rem.dueDate !== null &&
         rem.dueDate <= todayISO,

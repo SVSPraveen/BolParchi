@@ -1,7 +1,29 @@
 'use client';
 
-import { buildSpokenCheck } from '@/lib/core/stage4-build';
 import { nowIST } from '@/lib/core/dates';
+import { buildSpokenCheck } from '@/lib/core/stage4-build';
+import type { PipelineInput } from '@/lib/core/types';
+import { enqueueOutboxItem } from '@/lib/db/outbox';
+import {
+  allocateNextSlipNoInDb,
+  createJobId,
+  dismissReminderInDb,
+  getBrowserDb,
+  getDueRemindersFromDb,
+  getPendingSummaryFromDb,
+  getSettingsFromDb,
+  getTodayStatsFromDb,
+  listJobsAsSlipsFromDb,
+  listRemindersFromDb,
+  markReminderSettledInDb,
+  migrateLocalStoreToDbIfEmpty,
+  peekNextSlipNoInDb,
+  saveDraftBeforeNetworkToDb,
+  saveSentJobToDb,
+  saveSettingsInDb,
+} from '@/lib/db/schema';
+import { formatSlipReadyToast, syncOutbox } from '@/lib/db/sync';
+import { STRINGS } from '@/lib/i18n/strings';
 import {
   DEFAULT_APP_SETTINGS,
   getBrowserLocalStore,
@@ -37,6 +59,8 @@ export interface VoiceSessionViewModel {
   dueReminders: ReminderRecord[];
   todayStats: TodayStats;
   pendingSummary: PendingSummary;
+  syncToast: string | null;
+  dismissSyncToast: () => void;
   listeningSeconds: number;
   activeProcessingStage: 1 | 2 | 3 | 4;
   attachFlowTextarea: (el: HTMLTextAreaElement | null) => () => void;
@@ -57,12 +81,22 @@ export interface VoiceSessionViewModel {
   openWhatsAppFallback: () => void;
   dismissWhatsAppFallback: () => void;
   readSavedSlip: (rec: SavedSlipRecord) => void;
+  markReminderPaid: (slipId: string) => Promise<void>;
+  dismissReminder: (slipId: string) => Promise<void>;
   resetToIdle: () => void;
   refreshStore: () => void;
 }
 
+function createOfflinePipelineError(): Error {
+  const err = new Error('Device is offline');
+  err.name = 'OfflinePipelineError';
+  return err;
+}
+
 export function useVoiceSession(): VoiceSessionViewModel {
   const store = useMemo(() => getBrowserLocalStore(), []);
+  const db = useMemo(() => getBrowserDb(), []);
+
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_APP_SETTINGS);
 
@@ -77,6 +111,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
     totalPending: 0,
     customerCount: 0,
   });
+  const [syncToast, setSyncToast] = useState<string | null>(null);
 
   const [session, setSession] = useState<SessionContext>(() =>
     createInitialSessionState({
@@ -100,19 +135,75 @@ export function useVoiceSession(): VoiceSessionViewModel {
   const holdStartedRef = useRef(false);
   const pointerDownAtRef = useRef(0);
   const suppressNextClickRef = useRef(false);
+  const activeJobIdRef = useRef<string | null>(null);
+  const draftSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const syncToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const refreshStore = useCallback(() => {
-    const nextSettings = store.getSettings();
+  const showTimedSyncToast = useCallback((message: string | null, ms = 6000) => {
+    if (syncToastTimerRef.current) {
+      clearTimeout(syncToastTimerRef.current);
+      syncToastTimerRef.current = null;
+    }
+    setSyncToast(message);
+    if (message && ms > 0) {
+      syncToastTimerRef.current = setTimeout(() => {
+        syncToastTimerRef.current = null;
+        setSyncToast(null);
+      }, ms);
+    }
+  }, []);
+
+  const dismissSyncToast = useCallback(() => {
+    showTimedSyncToast(null, 0);
+  }, [showTimedSyncToast]);
+
+  const refreshStore = useCallback(async () => {
+    const now = nowIST();
+    const fallbackSettings = store.getSettings();
+    const [nextSettings, nextSlips, nextReminders, nextDue, nextToday, nextPending] =
+      await Promise.all([
+        getSettingsFromDb(db, fallbackSettings),
+        listJobsAsSlipsFromDb(db),
+        listRemindersFromDb(db),
+        getDueRemindersFromDb(db, now),
+        getTodayStatsFromDb(db, now),
+        getPendingSummaryFromDb(db),
+      ]);
+
     settingsRef.current = nextSettings;
     setSettings(nextSettings);
-    setSlips(store.listSlips());
-    setReminders(store.listReminders());
-    setDueReminders(store.getDueReminders());
-    setTodayStats(store.getTodayStats());
-    setPendingSummary(store.getPendingSummary());
-  }, [store]);
+    setSlips(nextSlips);
+    setReminders(nextReminders);
+    setDueReminders(nextDue);
+    setTodayStats(nextToday);
+    setPendingSummary(nextPending);
+  }, [db, store]);
+
+  const runOutboxSync = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+    const res = await syncOutbox({
+      db,
+      isOnline: () => typeof navigator === 'undefined' || navigator.onLine !== false,
+      processTranscript: (input, opts) =>
+        runClientPipeline(input, {
+          now: opts?.now,
+          settings: opts?.settings ?? settingsRef.current,
+        }),
+    });
+
+    if (res.processed > 0 || res.synced.length > 0) {
+      await refreshStore();
+    }
+    const toastText = formatSlipReadyToast(res.synced);
+    if (toastText) {
+      showTimedSyncToast(toastText, 7000);
+    }
+  }, [db, refreshStore, showTimedSyncToast]);
 
   useEffect(() => {
+    let mounted = true;
     const initialSettings = store.getSettings();
     settingsRef.current = initialSettings;
 
@@ -149,49 +240,163 @@ export function useVoiceSession(): VoiceSessionViewModel {
       },
       tts: dynamicTts,
       micLevel: micMonitor,
-      processTranscript: (input, opts) =>
-        runClientPipeline(input, {
+      processTranscript: async (input: PipelineInput, opts) => {
+        await draftSaveChainRef.current.catch(() => undefined);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          driver.dispatch({ type: 'SET_ONLINE', online: false });
+          throw createOfflinePipelineError();
+        }
+        return runClientPipeline(input, {
           mode: opts?.mode,
           settings: opts?.settings ?? settingsRef.current,
-        }),
-      applyReply: (pipelineState, utterance, opts) =>
-        runClientVoiceAction(pipelineState, utterance, {
-          slipNo: store.peekNextSlipNo(),
+          fetchImpl: async (reqInfo, reqInit) => {
+            try {
+              return await fetch(reqInfo, reqInit);
+            } catch (err) {
+              if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                driver.dispatch({ type: 'SET_ONLINE', online: false });
+                throw createOfflinePipelineError();
+              }
+              throw err;
+            }
+          },
+        }).catch((err) => {
+          if (err instanceof Error && err.name === 'OfflinePipelineError') {
+            throw err;
+          }
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            throw createOfflinePipelineError();
+          }
+          throw err;
+        });
+      },
+      applyReply: async (pipelineState, utterance, opts) => {
+        const nextSlipNo = await peekNextSlipNoInDb(db);
+        return runClientVoiceAction(pipelineState, utterance, {
+          slipNo: nextSlipNo,
           preParsedIntent: opts?.preParsedIntent,
           settings: opts?.settings ?? settingsRef.current,
-        }),
+        });
+      },
       saveDraftBeforeNetwork: (payload) => {
+        const jobId = createJobId('job');
+        activeJobIdRef.current = jobId;
+        const current = driver.getState();
+
         store.saveDraft({
           transcript: payload.transcript,
           provider: payload.provider,
           audioBlobId: payload.audioBlobId,
           offline: false,
         });
+
+        const work = saveDraftBeforeNetworkToDb(db, {
+          jobId,
+          transcript: payload.transcript,
+          provider: payload.provider,
+          lang: current.lang,
+          trade: current.trade,
+          confidence: current.capturedConfidence,
+          audioBlobId: payload.audioBlobId,
+          audioBlob: payload.audioBlob,
+          mimeType: payload.mimeType,
+        }).then(() => undefined);
+
+        draftSaveChainRef.current = draftSaveChainRef.current
+          .catch(() => undefined)
+          .then(() => work);
+        return draftSaveChainRef.current;
       },
       saveOfflineDraft: (payload) => {
+        const current = driver.getState();
+        const jobId = activeJobIdRef.current ?? createJobId('job');
+        activeJobIdRef.current = jobId;
+
         store.saveDraft({
           transcript: payload.transcript,
           provider: payload.provider,
           audioBlobId: payload.audioBlobId,
           offline: true,
         });
+
+        const work = (async () => {
+          await draftSaveChainRef.current.catch(() => undefined);
+          const ensured = await saveDraftBeforeNetworkToDb(db, {
+            jobId,
+            transcript: payload.transcript,
+            provider: payload.provider,
+            lang: current.lang,
+            trade: current.trade,
+            confidence: current.capturedConfidence,
+            audioBlobId: payload.audioBlobId,
+            audioBlob: payload.audioBlob,
+            mimeType: payload.mimeType,
+          });
+          await enqueueOutboxItem(db, {
+            jobId: ensured.jobId,
+            op: 'process',
+            payload: {
+              transcript: payload.transcript,
+              provider: payload.provider,
+              ...(current.capturedConfidence !== undefined
+                ? { confidence: current.capturedConfidence }
+                : {}),
+              lang: current.lang,
+              trade: current.trade,
+              ...(ensured.audioId ? { audioId: ensured.audioId } : {}),
+              settings: settingsRef.current,
+            },
+          });
+          if (mounted) {
+            await refreshStore();
+          }
+        })();
+
+        draftSaveChainRef.current = work.catch(() => undefined);
+        return draftSaveChainRef.current;
       },
       saveSentJob: (payload) => {
         const currentDriverState = driver.getState();
-        const assignedSlipNo = store.allocateNextSlipNo();
-        const savedSlip = {
-          ...payload.slip,
-          slipNo: payload.slip.slipNo || assignedSlipNo,
-          status: 'sent' as const,
-        };
-        store.saveSentSlip({
-          slip: savedSlip,
-          built: currentDriverState.built,
-          reminder: payload.reminder,
-        });
-        refreshStore();
-        const nextCfg = store.getSettings();
-        driver.dispatch({ type: 'SET_SETTINGS', settings: nextCfg });
+        const jobId = activeJobIdRef.current ?? payload.slip.id;
+        activeJobIdRef.current = null;
+
+        const work = (async () => {
+          await draftSaveChainRef.current.catch(() => undefined);
+          const dbSlipNo = await allocateNextSlipNoInDb(db);
+          store.allocateNextSlipNo();
+          const finalSlipNo = payload.slip.slipNo || dbSlipNo;
+          const savedSlip = {
+            ...payload.slip,
+            id: jobId,
+            slipNo: finalSlipNo,
+            status: 'sent' as const,
+            sync: 'synced' as const,
+          };
+          const savedReminder = payload.reminder
+            ? { ...payload.reminder, slipId: jobId }
+            : undefined;
+
+          store.saveSentSlip({
+            slip: savedSlip,
+            built: currentDriverState.built,
+            reminder: savedReminder,
+          });
+
+          await saveSentJobToDb(db, {
+            jobId,
+            slip: savedSlip,
+            built: currentDriverState.built,
+            reminder: savedReminder,
+          });
+
+          if (!mounted) return;
+          await refreshStore();
+          const nextCfg = await getSettingsFromDb(db, store.getSettings());
+          if (!mounted) return;
+          driver.dispatch({ type: 'SET_SETTINGS', settings: nextCfg });
+        })();
+
+        return work;
       },
     });
 
@@ -207,46 +412,76 @@ export function useVoiceSession(): VoiceSessionViewModel {
         .attachTextarea(pendingTextareaRef.current);
     }
 
-    const initTimer = setTimeout(() => {
-      refreshStore();
-      setSession(driver.getState());
-    }, 0);
-
-    const syncSettingsFromStorage = () => {
-      const fresh = store.getSettings();
+    const syncSettingsAndData = async () => {
+      await migrateLocalStoreToDbIfEmpty(db, store);
+      const fresh = await getSettingsFromDb(db, store.getSettings());
+      if (!mounted) return;
       settingsRef.current = fresh;
       setSettings(fresh);
       driver.dispatch({ type: 'SET_SETTINGS', settings: fresh });
       driver.dispatch({ type: 'SET_TRADE', trade: fresh.defaultTrade });
       driver.dispatch({ type: 'SET_PROVIDER', provider: fresh.inputMode });
+      await refreshStore();
     };
+
+    const initTimer = setTimeout(() => {
+      void (async () => {
+        await syncSettingsAndData();
+        if (!mounted) return;
+        setSession(driver.getState());
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          void warmUpPipeline();
+          await runOutboxSync();
+        }
+      })();
+    }, 0);
 
     const handleOnline = () => {
       driver.dispatch({ type: 'SET_ONLINE', online: true });
       void warmUpPipeline();
+      void runOutboxSync();
     };
     const handleOffline = () => {
       driver.dispatch({ type: 'SET_ONLINE', online: false });
+    };
+    const handleForeground = () => {
+      const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      driver.dispatch({ type: 'SET_ONLINE', online: onlineNow });
+      void (async () => {
+        await syncSettingsAndData();
+        if (onlineNow) {
+          await runOutboxSync();
+        }
+      })();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleForeground();
+      }
     };
 
     if (typeof window !== 'undefined') {
       window.addEventListener('online', handleOnline);
       window.addEventListener('offline', handleOffline);
-      window.addEventListener('focus', syncSettingsFromStorage);
-      if (navigator.onLine) {
-        void warmUpPipeline();
-      }
+      window.addEventListener('focus', handleForeground);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
     return () => {
+      mounted = false;
       clearTimeout(initTimer);
+      if (syncToastTimerRef.current) {
+        clearTimeout(syncToastTimerRef.current);
+        syncToastTimerRef.current = null;
+      }
       unsub();
       textareaDetachRef.current?.();
       textareaDetachRef.current = null;
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);
-        window.removeEventListener('focus', syncSettingsFromStorage);
+        window.removeEventListener('focus', handleForeground);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       ttsReadbackRef.current?.dispose();
       driver.dispose();
@@ -254,7 +489,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
         driverRef.current = null;
       }
     };
-  }, [refreshStore, store]);
+  }, [db, refreshStore, runOutboxSync, store]);
 
   useEffect(() => {
     if (session.status !== 'listening' || !session.micActive) {
@@ -419,10 +654,11 @@ export function useVoiceSession(): VoiceSessionViewModel {
       });
       settingsRef.current = updated;
       setSettings(updated);
+      void saveSettingsInDb(db, updated);
       driverRef.current?.dispatch({ type: 'SET_SETTINGS', settings: updated });
       driverRef.current?.dispatch({ type: 'SET_PROVIDER', provider: mode });
     },
-    [store],
+    [db, store],
   );
 
   const cancelFlowPending = useCallback(() => {
@@ -469,6 +705,29 @@ export function useVoiceSession(): VoiceSessionViewModel {
     });
   }, []);
 
+  const markReminderPaid = useCallback(
+    async (slipId: string) => {
+      const target = reminders.find((r) => r.slipId === slipId);
+      await markReminderSettledInDb(db, slipId);
+      await refreshStore();
+      if (target) {
+        showTimedSyncToast(
+          STRINGS.home.duePaidToast.replace('{name}', target.customer),
+          4000,
+        );
+      }
+    },
+    [db, refreshStore, reminders, showTimedSyncToast],
+  );
+
+  const dismissReminder = useCallback(
+    async (slipId: string) => {
+      await dismissReminderInDb(db, slipId);
+      await refreshStore();
+    },
+    [db, refreshStore],
+  );
+
   const resetToIdle = useCallback(() => {
     driverRef.current?.dispatch({ type: 'RESET' });
   }, []);
@@ -481,6 +740,8 @@ export function useVoiceSession(): VoiceSessionViewModel {
     dueReminders,
     todayStats,
     pendingSummary,
+    syncToast,
+    dismissSyncToast,
     listeningSeconds: session.status === 'listening' ? listeningSeconds : 0,
     activeProcessingStage:
       session.status === 'processing' || session.status === 'fixing'
@@ -504,7 +765,11 @@ export function useVoiceSession(): VoiceSessionViewModel {
     openWhatsAppFallback,
     dismissWhatsAppFallback,
     readSavedSlip,
+    markReminderPaid,
+    dismissReminder,
     resetToIdle,
-    refreshStore,
+    refreshStore: () => {
+      void refreshStore();
+    },
   };
 }

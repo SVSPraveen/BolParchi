@@ -17,6 +17,8 @@ export const STRINGS = {
   },
   offline: {
     pill: 'Net nahi · save hai',
+    slipReadyToast: 'Slip ready: {customer}',
+    slipReadyMultiToast: 'Slip ready: {customer} (+{more})',
   },
   error: {
     mic: 'Mic band hai. Settings me mic chalu karo.',
@@ -63,6 +65,11 @@ export const STRINGS = {
     dueListEmpty: 'Abhi koi baaki nahi hai.',
     dueListClose: 'Band karo',
     dueRemindAction: 'Yaad dilao',
+    dueMarkPaidAction: 'Mil gaya',
+    dueDismissAction: 'Chhodo',
+    duePaidToast: '{name} ka hisaab poora hua',
+    dueOverdueTag: 'Overdue',
+    dueTodayTag: 'Aaj',
     readSlipAria: '{name} ka parchi suno',
     openSlipAria: '{name} ka parchi kholo',
     settingsAria: 'Settings kholo',
@@ -70,6 +77,8 @@ export const STRINGS = {
     demoOpen: 'Demo',
     dueListAria: 'Baaki hisaab dekho',
     offlineDraftBadge: 'Offline draft saved',
+    slipReadyBadge: 'Slip ready',
+    audioSavedBadge: 'Audio saved',
   },
   listening: {
     done: 'Ho gaya',
@@ -177,6 +186,10 @@ export const STRINGS = {
     wisprCopyBtn: 'Trade dictionary for Wispr Flow',
     wisprCopied: 'Trade dictionary copy ho gaya!',
     diagnosticsLink: 'Phone Spike Diagnostics (/spike)',
+    installSection: 'Phone App (PWA)',
+    installBtn: 'App phone me install karo',
+    installInstalled: 'BolParchi app installed hai',
+    installUnavailable: 'Browser menu se "Add to Home screen" chuno',
     privacySection: 'Privacy aur data',
     privacyNote:
       'Aapka data sirf is phone me hai. Bolne ka text bill banane ke liye AI server par bheja jata hai.',

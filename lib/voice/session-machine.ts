@@ -313,7 +313,13 @@ export function reduceSession(
   switch (event.type) {
     case 'SET_ONLINE':
       return {
-        state: { ...state, isOnline: event.online },
+        state: {
+          ...state,
+          isOnline: event.online,
+          ...(event.online && state.toastMessage === STRINGS.offline.pill
+            ? { toastMessage: null }
+            : {}),
+        },
         effects: [],
       };
 
@@ -980,6 +986,38 @@ export function reduceSession(
           clearTimer,
           { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
           { type: 'SPEAK_TTS', id: 's01-check', spoken: result.spoken },
+        ],
+      };
+    }
+
+    case 'PIPELINE_OFFLINE': {
+      if (state.status !== 'processing') {
+        return { state, effects: [] };
+      }
+      return {
+        state: {
+          ...state,
+          status: 'offline_saved',
+          isOnline: false,
+          micActive: false,
+          flowPendingSubmit: false,
+          interimText: '',
+          spoken: STRINGS.spoken.s09,
+          ttsActive: true,
+          ttsSpeakId: 's09-offline',
+          toastMessage: STRINGS.offline.pill,
+          errorMessage: null,
+        },
+        effects: [
+          { type: 'CANCEL_TIMER', timer: 'processing_timeout' },
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
+          {
+            type: 'SAVE_OFFLINE_DRAFT',
+            transcript: state.finalTranscript,
+            provider: state.provider,
+            ...(state.audioBlobId ? { audioBlobId: state.audioBlobId } : {}),
+          },
+          { type: 'SPEAK_TTS', id: 's09-offline', spoken: STRINGS.spoken.s09 },
         ],
       };
     }
@@ -1859,6 +1897,7 @@ export function createVoiceSessionDriver(
   let activeAdapter: SttAdapter | null = null;
   let pipelineRunGen = 0;
   let actionRunGen = 0;
+  let pendingDraftPromise: Promise<void> | null = null;
   let disposed = false;
 
   const timers = new Map<SessionTimerId, ReturnType<typeof setTimeout>>();
@@ -1967,13 +2006,20 @@ export function createVoiceSessionDriver(
         break;
 
       case 'SAVE_DRAFT_BEFORE_NETWORK':
-        void deps.saveDraftBeforeNetwork?.({
-          transcript: effect.transcript,
-          provider: effect.provider,
-          ...(effect.audioBlobId ? { audioBlobId: effect.audioBlobId } : {}),
-          ...(effect.audioBlob ? { audioBlob: effect.audioBlob } : {}),
-          ...(effect.mimeType ? { mimeType: effect.mimeType } : {}),
-        });
+        if (deps.saveDraftBeforeNetwork) {
+          pendingDraftPromise = Promise.resolve(
+            deps.saveDraftBeforeNetwork({
+              transcript: effect.transcript,
+              provider: effect.provider,
+              ...(effect.audioBlobId ? { audioBlobId: effect.audioBlobId } : {}),
+              ...(effect.audioBlob ? { audioBlob: effect.audioBlob } : {}),
+              ...(effect.mimeType ? { mimeType: effect.mimeType } : {}),
+            }),
+          ).then(
+            () => undefined,
+            () => undefined,
+          );
+        }
         break;
 
       case 'SAVE_OFFLINE_DRAFT':
@@ -1988,21 +2034,38 @@ export function createVoiceSessionDriver(
 
       case 'RUN_PIPELINE': {
         const gen = ++pipelineRunGen;
-        void runProcess(effect.input, {
-          mode: effect.mode,
-          settings: state.settings,
-        })
-          .then((result) => {
-            if (disposed || gen !== pipelineRunGen) return;
-            dispatch({ type: 'PIPELINE_RESULT', result });
+        const draftReady = pendingDraftPromise;
+        pendingDraftPromise = null;
+
+        const executePipeline = () =>
+          runProcess(effect.input, {
+            mode: effect.mode,
+            settings: state.settings,
           })
-          .catch((err) => {
-            if (disposed || gen !== pipelineRunGen) return;
-            dispatch({
-              type: 'PIPELINE_FAILED',
-              message: err instanceof Error ? err.message : String(err),
+            .then((result) => {
+              if (disposed || gen !== pipelineRunGen) return;
+              dispatch({ type: 'PIPELINE_RESULT', result });
+            })
+            .catch((err) => {
+              if (disposed || gen !== pipelineRunGen) return;
+              if (err instanceof Error && err.name === 'OfflinePipelineError') {
+                dispatch({ type: 'PIPELINE_OFFLINE' });
+                return;
+              }
+              dispatch({
+                type: 'PIPELINE_FAILED',
+                message: err instanceof Error ? err.message : String(err),
+              });
             });
+
+        if (draftReady) {
+          void draftReady.then(() => {
+            if (disposed || gen !== pipelineRunGen) return;
+            return executePipeline();
           });
+        } else {
+          void executePipeline();
+        }
         break;
       }
 
@@ -2059,12 +2122,17 @@ export function createVoiceSessionDriver(
         break;
       }
 
-      case 'SAVE_SENT_JOB':
+      case 'SAVE_SENT_JOB': {
+        const slipWithAudio =
+          state.audioBlobId && !effect.slip.audioId
+            ? { ...effect.slip, audioId: state.audioBlobId }
+            : effect.slip;
         void deps.saveSentJob?.({
-          slip: effect.slip,
+          slip: slipWithAudio,
           ...(effect.reminder ? { reminder: effect.reminder } : {}),
         });
         break;
+      }
 
       case 'OPEN_WHATSAPP': {
         const ok = openWhatsAppWindow(effect.url, effect.text);

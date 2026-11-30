@@ -37,6 +37,8 @@ export function BolParchiApp() {
     dueReminders,
     todayStats,
     pendingSummary,
+    syncToast,
+    dismissSyncToast,
     listeningSeconds,
     activeProcessingStage,
     attachFlowTextarea,
@@ -56,6 +58,8 @@ export function BolParchiApp() {
     submitFlowNow,
     openWhatsAppFallback,
     readSavedSlip,
+    markReminderPaid,
+    dismissReminder,
     resetToIdle,
   } = useVoiceSession();
 
@@ -204,6 +208,9 @@ export function BolParchiApp() {
 
       {/* Active feedback toast / error */}
       {copiedMsg ? <Toast message={copiedMsg} tone="success" /> : null}
+      {syncToast ? (
+        <Toast message={syncToast} tone="success" onDismiss={dismissSyncToast} />
+      ) : null}
       {session.toastMessage && !isSentPhase ? (
         <Toast message={session.toastMessage} tone="info" />
       ) : null}
@@ -230,6 +237,8 @@ export function BolParchiApp() {
             dueListOpen={dueListOpen}
             onOpenDueList={() => setDueListOpen(true)}
             onCloseDueList={() => setDueListOpen(false)}
+            onMarkPaid={(id) => void markReminderPaid(id)}
+            onDismiss={(id) => void dismissReminder(id)}
           />
 
           {session.offerDemoChips ? (

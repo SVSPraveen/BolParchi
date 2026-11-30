@@ -1,8 +1,20 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { Trade } from '@/lib/core/types';
+import {
+  clearAllDbData,
+  getBrowserDb,
+  getSettingsFromDb,
+  saveSettingsInDb,
+} from '@/lib/db/schema';
 import { STRINGS } from '@/lib/i18n/strings';
 import {
   DEFAULT_APP_SETTINGS,
@@ -10,6 +22,11 @@ import {
   type AppSettings,
   type VoiceSpeed,
 } from '@/lib/store/local-store';
+import {
+  getPwaInstallState,
+  promptPwaInstall,
+  subscribePwaInstall,
+} from '@/lib/voice/pwa-install';
 import { buildWisprFlowDictionaryText } from '@/lib/voice/wispr-dictionary';
 import { Toast } from '@/components/Toast';
 
@@ -32,6 +49,7 @@ const noopSubscribe = () => () => undefined;
 
 export default function SettingsPage() {
   const store = useMemo(() => getBrowserLocalStore(), []);
+  const db = useMemo(() => getBrowserDb(), []);
   const isHydrated = useSyncExternalStore(
     noopSubscribe,
     () => true,
@@ -40,6 +58,23 @@ export default function SettingsPage() {
   const [localSettings, setLocalSettings] = useState<AppSettings | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pwaState, setPwaState] = useState(() => getPwaInstallState());
+
+  useEffect(() => {
+    let active = true;
+    void getSettingsFromDb(db, store.getSettings()).then((dbCfg) => {
+      if (!active) return;
+      setLocalSettings(dbCfg);
+      store.saveSettings(dbCfg);
+    });
+    const unsub = subscribePwaInstall(() => {
+      setPwaState(getPwaInstallState());
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [db, store]);
 
   const settings = isHydrated
     ? (localSettings ?? store.getSettings())
@@ -50,8 +85,9 @@ export default function SettingsPage() {
       const current = localSettings ?? store.getSettings();
       const saved = store.saveSettings({ ...current, ...patch });
       setLocalSettings(saved);
+      void saveSettingsInDb(db, saved);
     },
-    [localSettings, store],
+    [db, localSettings, store],
   );
 
   const handleCopyDictionary = async () => {
@@ -66,7 +102,17 @@ export default function SettingsPage() {
     }
   };
 
-  const handleDeleteAll = () => {
+  const handleInstallPwa = async () => {
+    const outcome = await promptPwaInstall();
+    setPwaState(getPwaInstallState());
+    if (outcome === 'unavailable') {
+      setToast(STRINGS.settings.installUnavailable);
+      setTimeout(() => setToast(null), 2500);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    await clearAllDbData(db);
     store.clearAll();
     setLocalSettings(store.getSettings());
     setConfirmDelete(false);
@@ -287,6 +333,29 @@ export default function SettingsPage() {
         </button>
       </section>
 
+      {/* PWA Install */}
+      {(pwaState.installed || pwaState.installPromptAvailable) ? (
+        <section className="flex flex-col gap-2 rounded-xl border-2 border-[#14329E] bg-white p-4">
+          <h2 className="text-[18px] font-extrabold text-[#14329E]">
+            {STRINGS.settings.installSection}
+          </h2>
+          {pwaState.installed ? (
+            <p className="text-base font-bold text-[#0B7A4B]">
+              {`✓ ${STRINGS.settings.installInstalled}`}
+            </p>
+          ) : (
+            <button
+              type="button"
+              data-testid="install-pwa-btn"
+              onClick={() => void handleInstallPwa()}
+              className="flex min-h-[56px] w-full items-center justify-center rounded-xl bg-[#0B7A4B] px-4 text-base font-extrabold text-white"
+            >
+              {STRINGS.settings.installBtn}
+            </button>
+          )}
+        </section>
+      ) : null}
+
       {/* Diagnostics */}
       <Link
         href="/spike"
@@ -322,7 +391,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 data-testid="confirm-delete-all-btn"
-                onClick={handleDeleteAll}
+                onClick={() => void handleDeleteAll()}
                 className="flex min-h-[56px] items-center justify-center rounded-xl bg-[#B3121F] px-3 text-base font-extrabold text-white"
               >
                 {STRINGS.settings.deleteConfirmYes}

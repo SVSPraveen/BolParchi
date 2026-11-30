@@ -261,6 +261,7 @@ export type SessionEvent =
   | { type: 'FLOW_CANCEL' }
   | { type: 'FLOW_SUBMIT_NOW'; text: string }
   | { type: 'PIPELINE_RESULT'; result: PipelineResult }
+  | { type: 'PIPELINE_OFFLINE' }
   | { type: 'PIPELINE_FAILED'; message: string }
   | { type: 'VOICE_ACTION_RESULT'; result: VoiceActionResult }
   | { type: 'CHIP_SELECTED'; text: string }
