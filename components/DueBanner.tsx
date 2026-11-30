@@ -1,5 +1,6 @@
 'use client';
 
+import { formatDueDateForWhatsApp } from '@/lib/core/dates';
 import { formatINR } from '@/lib/core/numbers';
 import { STRINGS } from '@/lib/i18n/strings';
 import type { ReminderRecord } from '@/lib/store/local-store';
@@ -93,7 +94,7 @@ export function DueBanner({
                         {rem.customer}
                       </p>
                       <p className="tabular-nums text-base font-extrabold text-[#B3121F]">
-                        {`₹${formatINR(rem.amount)}${rem.dueDate ? ` · ${rem.dueDate}` : ''}`}
+                        {`₹${formatINR(rem.amount)}${rem.dueDate ? ` · ${formatDueDateForWhatsApp(rem.dueDate)}` : ''}`}
                       </p>
                     </div>
                     <a

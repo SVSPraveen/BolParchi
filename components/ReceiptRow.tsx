@@ -8,6 +8,7 @@ export interface ReceiptRowProps {
   row: ReceiptCardRow;
   index: number;
   revealed: boolean;
+  animateReveal?: boolean;
   isPulsing?: boolean;
   isEditing?: boolean;
   enlarged?: boolean;
@@ -17,6 +18,7 @@ export function ReceiptRow({
   row,
   index,
   revealed,
+  animateReveal = false,
   isPulsing = false,
   isEditing = false,
   enlarged = false,
@@ -32,7 +34,11 @@ export function ReceiptRow({
         ? `${STRINGS.slip.discountPrefix}${formatINR(row.amount)}`
         : formatINR(row.amount * row.qty);
 
-  const revealClass = revealed ? 'parchi-row-reveal' : 'parchi-row-hidden';
+  const revealClass = !revealed
+    ? 'parchi-row-hidden'
+    : animateReveal
+      ? 'parchi-row-reveal'
+      : '';
 
   const rowClasses = row.isAmber
     ? 'bg-[#FFC53D] text-[#7A4100] border-2 border-[#7A4100] px-3 py-2.5'

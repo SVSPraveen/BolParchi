@@ -53,6 +53,14 @@ describe('M5 UI Components (SSR & Design System Invariants)', () => {
     expect(html).toContain('tabular-nums');
     expect(html).toContain('font-hand');
     expect(html).toContain('Warranty');
+    // Non-confirming locked/immediate slip must not trigger row/underline write-in animations
+    expect(html).not.toContain('parchi-row-reveal');
+    expect(html).not.toContain('parchi-total-underline');
+
+    const confirmingHtml = renderToStaticMarkup(
+      <ReceiptCard card={g01.card!} slip={g01.slip!} isConfirming={true} />,
+    );
+    expect(confirmingHtml).toContain('parchi-row-reveal');
   });
 
   it('renders ReceiptRow amber state with ? badge for G03 and G05', async () => {
@@ -136,11 +144,12 @@ describe('M5 UI Components (SSR & Design System Invariants)', () => {
     expect(traceHtml).toContain('normalize');
 
     const demoHtml = renderToStaticMarkup(
-      <DemoChips open={true} onSelectCase={vi.fn()} onClose={vi.fn()} />,
+      <DemoChips open={true} onSelectCase={vi.fn()} onClose={vi.fn()} onOpenTrace={vi.fn()} />,
     );
     expect(demoHtml).toContain('G01');
     expect(demoHtml).toContain('G05');
     expect(demoHtml).toContain('G09');
+    expect(demoHtml).toContain('demo-open-trace-btn');
 
     const emptyListHtml = renderToStaticMarkup(
       <SlipList slips={[]} onReadSlip={vi.fn()} />,

@@ -747,5 +747,50 @@ describe('M4 Session State Machine & Driver', () => {
         timer: 'awaiting_reply_timeout',
       });
     });
+
+    it('clears stale interimText on asking/ready and auto-submits short Flow reply (<10 chars) even while TTS is active', async () => {
+      const tts = createMockTts();
+      const driver = createVoiceSessionDriver({
+        initialState: { provider: 'flowfield', trade: 'electrician', settings: SETTINGS },
+        tts,
+        processTranscript: (input) =>
+          runPipeline(input, { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' }),
+        applyReply: (pState, utt, opts) =>
+          runVoiceAction(pState, utt, {
+            now: FIXED_NOW,
+            settings: SETTINGS,
+            preParsedIntent: opts?.preParsedIntent,
+          }),
+      });
+
+      const g03 = goldenCases.cases.find((c) => c.id === 'G03')!;
+      const flow = driver.getFlowAdapter();
+
+      // Dictate G03 in Flow mode -> settles & submits
+      flow.notifyInput(g03.transcript!);
+      await vi.advanceTimersByTimeAsync(1900);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Entering `asking` must clear stale transcript from interimText!
+      expect(driver.getState().status).toBe('asking');
+      expect(driver.getState().interimText).toBe('');
+      expect(driver.getState().ttsActive).toBe(true);
+
+      // User types short "250" (< 10 chars) while TTS is STILL speaking -> barges in & auto-submits with minChars=1!
+      flow.notifyInput('250');
+      expect(driver.getState().ttsActive).toBe(false);
+      expect(driver.getState().interimText).toBe('250');
+
+      await vi.advanceTimersByTimeAsync(900);
+      expect(driver.getState().flowPendingSubmit).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(driver.getState().status).toBe('confirming');
+      expect(driver.getState().slip?.total).toBe(1350);
+      expect(driver.getState().interimText).toBe('');
+      expect(driver.getState().lastReplyText).toBe('250');
+      driver.dispose();
+    });
   });
 });

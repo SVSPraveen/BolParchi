@@ -91,12 +91,13 @@ export function ReceiptCard({
     };
   }, [isConfirming, revealAllImmediately, reducedMotion, totalSteps, revealKey]);
 
-  const effectiveRevealedCount =
-    revealAllImmediately || reducedMotion || !isConfirming
-      ? totalSteps
-      : revealProgress.key === revealKey
-        ? revealProgress.count
-        : 1;
+  const shouldAnimateWriteIn = isConfirming && !revealAllImmediately && !reducedMotion;
+
+  const effectiveRevealedCount = !shouldAnimateWriteIn
+    ? totalSteps
+    : revealProgress.key === revealKey
+      ? revealProgress.count
+      : 1;
 
   const warrantyDuration = formatWarrantyDuration(
     card.warrantyMonths,
@@ -144,9 +145,7 @@ export function ReceiptCard({
         {card.rows.map((row, index) => {
           const revealed = index < effectiveRevealedCount;
           const isPulsing =
-            isConfirming &&
-            !reducedMotion &&
-            !revealAllImmediately &&
+            shouldAnimateWriteIn &&
             index === effectiveRevealedCount - 1 &&
             effectiveRevealedCount <= card.rows.length;
 
@@ -156,6 +155,7 @@ export function ReceiptCard({
               row={row}
               index={index}
               revealed={revealed}
+              animateReveal={shouldAnimateWriteIn}
               isPulsing={isPulsing}
               enlarged={highlightItemId === row.id}
             />
@@ -179,7 +179,9 @@ export function ReceiptCard({
           {effectiveRevealedCount >= totalSteps ? (
             <span
               aria-hidden="true"
-              className="parchi-total-underline mt-1 block h-[4px] w-full bg-[#B3121F]"
+              className={`${
+                shouldAnimateWriteIn ? 'parchi-total-underline ' : ''
+              }mt-1 block h-[4px] w-full bg-[#B3121F]`}
             />
           ) : null}
         </div>

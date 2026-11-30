@@ -11,6 +11,7 @@ export interface MicButtonProps {
   label?: string;
   onPointerDown?: (e: PointerEvent<HTMLButtonElement>) => void;
   onPointerUp?: (e: PointerEvent<HTMLButtonElement>) => void;
+  onPointerCancel?: (e: PointerEvent<HTMLButtonElement>) => void;
   onClick?: () => void;
 }
 
@@ -20,6 +21,7 @@ export function MicButton({
   label,
   onPointerDown,
   onPointerUp,
+  onPointerCancel,
   onClick,
 }: MicButtonProps) {
   const isListening = mode === 'listening' || mode === 'locked-toggle';
@@ -50,6 +52,7 @@ export function MicButton({
         aria-pressed={isListening}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onClick={onClick}
         className={`relative flex h-[104px] w-[104px] min-h-[56px] min-w-[56px] select-none flex-col items-center justify-center rounded-full shadow-md transition-transform active:scale-95 ${buttonColor}`}
       >

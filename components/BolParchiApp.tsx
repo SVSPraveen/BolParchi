@@ -42,6 +42,7 @@ export function BolParchiApp() {
     attachFlowTextarea,
     startMicHoldOrTap,
     releaseMicHold,
+    cancelMicHold,
     toggleMicTap,
     finishListening,
     confirmSlip,
@@ -372,9 +373,9 @@ export function BolParchiApp() {
             </div>
           ) : null}
 
-          {session.interimText.trim() ? (
+          {(session.lastReplyText?.trim() || session.interimText.trim()) ? (
             <p className="rounded-lg bg-[#FFF2A8] px-3 py-2 text-sm font-bold text-[#14329E]">
-              {`${STRINGS.slip.youSaidPrefix}${session.interimText}`}
+              {`${STRINGS.slip.youSaidPrefix}${session.interimText.trim() || session.lastReplyText}`}
             </p>
           ) : null}
 
@@ -461,6 +462,7 @@ export function BolParchiApp() {
               micLevel={session.micLevel}
               onPointerDown={startMicHoldOrTap}
               onPointerUp={releaseMicHold}
+              onPointerCancel={cancelMicHold}
               onClick={toggleMicTap}
             />
             <p className="text-base font-extrabold text-[#14329E]">
@@ -487,6 +489,7 @@ export function BolParchiApp() {
                 micLevel={session.micLevel}
                 onPointerDown={startMicHoldOrTap}
                 onPointerUp={releaseMicHold}
+                onPointerCancel={cancelMicHold}
                 onClick={toggleMicTap}
               />
               <button
@@ -529,6 +532,7 @@ export function BolParchiApp() {
                 label={STRINGS.ask.speakAnswer}
                 onPointerDown={startMicHoldOrTap}
                 onPointerUp={releaseMicHold}
+                onPointerCancel={cancelMicHold}
                 onClick={toggleMicTap}
               />
               <p className="text-sm font-bold text-[#14329E]">
@@ -550,40 +554,53 @@ export function BolParchiApp() {
               />
             ) : null}
 
-            <button
-              type="button"
-              data-testid="whatsapp-send-btn"
-              disabled={!session.card.canConfirm}
-              onClick={confirmSlip}
-              className="flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm disabled:opacity-50 active:opacity-90"
-            >
-              <span aria-hidden="true">🟢</span>
-              <span>{STRINGS.slip.send}</span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                data-testid="fix-voice-btn"
-                onClick={startFix}
-                className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-4 text-[18px] font-extrabold ${
-                  session.micActive
-                    ? 'border-[#B3121F] bg-[#B3121F] text-white'
-                    : 'border-[#14329E] bg-white text-[#14329E]'
-                }`}
-              >
-                <span aria-hidden="true">🎤</span>
-                <span>{STRINGS.slip.fix}</span>
-              </button>
+            {session.status === 'sending' ? (
               <button
                 type="button"
                 data-testid="cancel-slip-btn"
                 onClick={cancelSession}
-                className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-[18px] font-extrabold text-[#B3121F]"
+                className="flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-[18px] font-extrabold text-[#B3121F]"
               >
                 {STRINGS.slip.cancel}
               </button>
-            </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-testid="whatsapp-send-btn"
+                  disabled={!session.card.canConfirm}
+                  onClick={confirmSlip}
+                  className="flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm disabled:opacity-50 active:opacity-90"
+                >
+                  <span aria-hidden="true">🟢</span>
+                  <span>{STRINGS.slip.send}</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    data-testid="fix-voice-btn"
+                    onClick={startFix}
+                    className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-4 text-[18px] font-extrabold ${
+                      session.micActive
+                        ? 'border-[#B3121F] bg-[#B3121F] text-white'
+                        : 'border-[#14329E] bg-white text-[#14329E]'
+                    }`}
+                  >
+                    <span aria-hidden="true">🎤</span>
+                    <span>{STRINGS.slip.fix}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cancel-slip-btn"
+                    onClick={cancelSession}
+                    className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-[18px] font-extrabold text-[#B3121F]"
+                  >
+                    {STRINGS.slip.cancel}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : null}
 
@@ -608,6 +625,10 @@ export function BolParchiApp() {
       <DemoChips
         open={demoOpen}
         onClose={() => setDemoOpen(false)}
+        onOpenTrace={() => {
+          setDemoOpen(false);
+          setTraceOpen(true);
+        }}
         onSelectCase={(entry) => {
           setDemoOpen(false);
           triggerDemoCase(entry);

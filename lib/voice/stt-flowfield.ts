@@ -94,6 +94,7 @@ export function createFlowFieldSttAdapter(
     active = false;
     lastSubmittedText = trimmed;
     emitStatus('submitted', 0);
+    currentText = '';
     emitFinal(trimmed);
     return true;
   };
@@ -133,6 +134,19 @@ export function createFlowFieldSttAdapter(
     }
     emitInterim(text);
     if (active) {
+      scheduleSettle();
+    }
+  };
+
+  const setMinChars = (minChars: number) => {
+    activeMinChars = Math.max(1, minChars);
+    if (
+      active &&
+      !composing &&
+      !settleTimer &&
+      !countdownTimer &&
+      currentText.trim().length >= activeMinChars
+    ) {
       scheduleSettle();
     }
   };
@@ -241,6 +255,7 @@ export function createFlowFieldSttAdapter(
     },
     attachTextarea,
     notifyInput,
+    setMinChars,
     cancelPending,
     submitNow,
     getText: () => currentText,

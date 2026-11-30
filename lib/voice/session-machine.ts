@@ -161,6 +161,8 @@ function resolveReplyActionUtterance(
           status: 'offline_saved',
           micActive: false,
           flowPendingSubmit: false,
+          interimText: '',
+          lastReplyText: undefined,
           finalTranscript: trimmed,
           audioBlobId,
           spoken: STRINGS.spoken.s09,
@@ -202,6 +204,8 @@ function resolveReplyActionUtterance(
         status: 'processing',
         micActive: false,
         flowPendingSubmit: false,
+        interimText: '',
+        lastReplyText: undefined,
         finalTranscript: trimmed,
         audioBlobId,
         errorMessage: null,
@@ -282,7 +286,8 @@ function resolveReplyActionUtterance(
         status: 'fixing',
         micActive: false,
         flowPendingSubmit: false,
-        interimText: trimmed,
+        interimText: '',
+        lastReplyText: trimmed,
         lastIntent: preParsedIntent,
         errorMessage: null,
       },
@@ -312,11 +317,21 @@ export function reduceSession(
         effects: [],
       };
 
-    case 'SET_PROVIDER':
+    case 'SET_PROVIDER': {
+      const flowMinChars =
+        state.status === 'asking' ||
+        state.status === 'awaiting_reply' ||
+        state.status === 'confirming'
+          ? 1
+          : 10;
       return {
         state: { ...state, provider: event.provider },
-        effects: [],
+        effects:
+          event.provider === 'flowfield'
+            ? [{ type: 'SET_FLOW_MIN_CHARS', minChars: flowMinChars }]
+            : [],
       };
+    }
 
     case 'SET_TRADE':
       return {
@@ -344,6 +359,7 @@ export function reduceSession(
           { type: 'CANCEL_ALL_TIMERS' },
           { type: 'CANCEL_TTS' },
           { type: 'ABORT_STT' },
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
           { type: 'WAKE_LOCK_RELEASE' },
         ],
       };
@@ -450,6 +466,7 @@ export function reduceSession(
           ttsActive: false,
           ttsSpeakId: null,
           interimText: '',
+          lastReplyText: undefined,
           finalTranscript: '',
           capturedConfidence: undefined,
           audioBlobId: undefined,
@@ -533,11 +550,18 @@ export function reduceSession(
 
     case 'STT_INTERIM': {
       const fromFlow = event.provider === 'flowfield' || state.provider === 'flowfield';
+      const hasNonEmptyText = event.text.trim().length > 0;
       const shouldPromoteFlow =
         fromFlow &&
         (state.status === 'idle' || state.status === 'noisy_retry') &&
-        event.text.trim().length > 0;
-      const nextStatus = shouldPromoteFlow ? 'listening' : state.status;
+        hasNonEmptyText;
+      const shouldPromoteConfirmingFlow =
+        fromFlow && state.status === 'confirming' && hasNonEmptyText;
+      const nextStatus = shouldPromoteFlow
+        ? 'listening'
+        : shouldPromoteConfirmingFlow
+          ? 'awaiting_reply'
+          : state.status;
       if (
         nextStatus !== 'listening' &&
         nextStatus !== 'asking' &&
@@ -546,7 +570,14 @@ export function reduceSession(
         return { state, effects: [] };
       }
       const effects: SessionEffect[] = [];
-      const hasNonEmptyText = event.text.trim().length > 0;
+      let cancelTts = false;
+      if (fromFlow && hasNonEmptyText && state.ttsActive) {
+        cancelTts = true;
+        effects.push(
+          { type: 'CANCEL_TTS' },
+          { type: 'CANCEL_TIMER', timer: 'tts_mic_guard' },
+        );
+      }
       if (hasNonEmptyText && (nextStatus === 'asking' || nextStatus === 'awaiting_reply')) {
         effects.push(
           { type: 'CANCEL_TIMER', timer: 'asking_timeout' },
@@ -564,7 +595,10 @@ export function reduceSession(
         state: {
           ...state,
           status: nextStatus,
-          ...(shouldPromoteFlow ? { provider: 'flowfield' as const } : {}),
+          ...(shouldPromoteFlow || shouldPromoteConfirmingFlow
+            ? { provider: 'flowfield' as const }
+            : {}),
+          ...(cancelTts ? { ttsActive: false, ttsSpeakId: null } : {}),
           interimText: event.text,
           errorMessage: null,
         },
@@ -845,6 +879,8 @@ export function reduceSession(
             state: {
               ...state,
               status: 'noisy_retry',
+              interimText: '',
+              lastReplyText: undefined,
               noisyRetryCount: nextRetry,
               ttsActive: true,
               ttsSpeakId: speakId,
@@ -854,6 +890,7 @@ export function reduceSession(
             },
             effects: [
               clearTimer,
+              { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
               { type: 'HAPTIC', kind: 'error' },
               { type: 'SPEAK_TTS', id: speakId, spoken },
             ],
@@ -865,6 +902,8 @@ export function reduceSession(
           state: {
             ...state,
             status: 'idle',
+            interimText: '',
+            lastReplyText: undefined,
             noisyRetryCount: nextRetry,
             offerDemoChips: true,
             noiseHint: STRINGS.voice.noisyGiveUpHint,
@@ -872,7 +911,11 @@ export function reduceSession(
             trace: result.trace,
             errorMessage: STRINGS.spoken.s02.display,
           },
-          effects: [clearTimer, { type: 'HAPTIC', kind: 'error' }],
+          effects: [
+            clearTimer,
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
+            { type: 'HAPTIC', kind: 'error' },
+          ],
         };
       }
 
@@ -882,6 +925,8 @@ export function reduceSession(
           state: {
             ...state,
             status: 'asking',
+            interimText: '',
+            lastReplyText: undefined,
             noisyRetryCount: 0,
             repromptCount: 0,
             offerDemoChips: false,
@@ -901,6 +946,7 @@ export function reduceSession(
           },
           effects: [
             clearTimer,
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
             { type: 'SPEAK_TTS', id: speakId, spoken: result.spoken },
           ],
         };
@@ -911,6 +957,8 @@ export function reduceSession(
         state: {
           ...state,
           status: 'confirming',
+          interimText: '',
+          lastReplyText: undefined,
           noisyRetryCount: 0,
           repromptCount: 0,
           offerDemoChips: false,
@@ -930,6 +978,7 @@ export function reduceSession(
         },
         effects: [
           clearTimer,
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
           { type: 'SPEAK_TTS', id: 's01-check', spoken: result.spoken },
         ],
       };
@@ -944,10 +993,13 @@ export function reduceSession(
           ...state,
           status: 'idle',
           micActive: false,
+          interimText: '',
+          lastReplyText: undefined,
           errorMessage: event.message,
         },
         effects: [
           { type: 'CANCEL_TIMER', timer: 'processing_timeout' },
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
           { type: 'HAPTIC', kind: 'error' },
         ],
       };
@@ -1070,6 +1122,8 @@ export function reduceSession(
           ...state,
           status: 'idle',
           micActive: false,
+          interimText: '',
+          lastReplyText: undefined,
           flowPendingSubmit: false,
           ttsActive: true,
           ttsSpeakId: 's11-cancel',
@@ -1079,6 +1133,7 @@ export function reduceSession(
         effects: [
           { type: 'CANCEL_ALL_TIMERS' },
           { type: 'ABORT_STT' },
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
           { type: 'CANCEL_TTS' },
           { type: 'HAPTIC', kind: 'stop' },
           { type: 'WAKE_LOCK_RELEASE' },
@@ -1162,6 +1217,8 @@ export function reduceSession(
             ...state,
             status: 'idle',
             micActive: false,
+            interimText: '',
+            lastReplyText: undefined,
             ttsActive: true,
             ttsSpeakId: 's11-cancel',
             spoken: result.spoken,
@@ -1169,6 +1226,7 @@ export function reduceSession(
             lastIntent: result.intent,
           },
           effects: [
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
             { type: 'SPEAK_TTS', id: 's11-cancel', spoken: result.spoken },
           ],
         };
@@ -1180,6 +1238,8 @@ export function reduceSession(
           state: {
             ...state,
             status: 'asking',
+            interimText: '',
+            lastReplyText: undefined,
             repromptCount: 0,
             showTapChips: false,
             pipelineState: result.state,
@@ -1194,6 +1254,7 @@ export function reduceSession(
             ttsSpeakId: speakId,
           },
           effects: [
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
             { type: 'SPEAK_TTS', id: speakId, spoken: result.spoken },
           ],
         };
@@ -1205,6 +1266,7 @@ export function reduceSession(
           state: {
             ...state,
             status: 'confirming',
+            interimText: '',
             repromptCount: 0,
             showBigButtons: false,
             pipelineState: result.state,
@@ -1219,6 +1281,7 @@ export function reduceSession(
             ttsSpeakId: speakId,
           },
           effects: [
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
             { type: 'SPEAK_TTS', id: speakId, spoken: result.spoken },
           ],
         };
@@ -1234,6 +1297,7 @@ export function reduceSession(
           state: {
             ...state,
             status: 'asking',
+            interimText: '',
             showTapChips: true,
             spoken: qSpoken,
             trace: result.trace,
@@ -1242,6 +1306,7 @@ export function reduceSession(
             ttsSpeakId: `reask-unknown-${state.question.id}`,
           },
           effects: [
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
             { type: 'SPEAK_TTS', id: `reask-unknown-${state.question.id}`, spoken: qSpoken },
           ],
         };
@@ -1251,6 +1316,7 @@ export function reduceSession(
         state: {
           ...state,
           status: 'awaiting_reply',
+          interimText: '',
           showBigButtons: true,
           spoken: result.spoken,
           trace: result.trace,
@@ -1259,6 +1325,7 @@ export function reduceSession(
           ttsSpeakId: 's10-unknown',
         },
         effects: [
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
           { type: 'SPEAK_TTS', id: 's10-unknown', spoken: result.spoken },
         ],
       };
@@ -1340,6 +1407,7 @@ export function reduceSession(
               : {}),
         },
         effects: [
+          { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
           ...(cancelBlockedTts ? [{ type: 'CANCEL_TTS' } satisfies SessionEffect] : []),
           ...(shouldSpeakS08
             ? [{ type: 'SPEAK_TTS', id: 's08-sent', spoken: sentSpoken } satisfies SessionEffect]
@@ -1388,6 +1456,8 @@ export function reduceSession(
           if (state.ttsActive) {
             return { state, effects: [] };
           }
+          const preserveFlowText =
+            state.provider === 'flowfield' && state.interimText.trim().length > 0;
           if (state.status === 'confirming') {
             return {
               state: {
@@ -1395,7 +1465,7 @@ export function reduceSession(
                 status: 'awaiting_reply',
                 micActive: true,
                 autoMicBlocked: false,
-                interimText: '',
+                ...(preserveFlowText ? {} : { interimText: '' }),
               },
               effects: [
                 {
@@ -1423,7 +1493,7 @@ export function reduceSession(
                 ...state,
                 micActive: true,
                 autoMicBlocked: false,
-                interimText: '',
+                ...(preserveFlowText ? {} : { interimText: '' }),
               },
               effects: [
                 {
@@ -1478,7 +1548,7 @@ export function reduceSession(
                 ...state,
                 micActive: true,
                 autoMicBlocked: false,
-                interimText: '',
+                ...(preserveFlowText ? {} : { interimText: '' }),
               },
               effects: [
                 {
@@ -1856,6 +1926,10 @@ export function createVoiceSessionDriver(
         }
         break;
       }
+
+      case 'SET_FLOW_MIN_CHARS':
+        flowAdapter.setMinChars?.(effect.minChars);
+        break;
 
       case 'STOP_STT':
         activeAdapter?.stop();

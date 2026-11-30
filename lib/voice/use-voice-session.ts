@@ -42,6 +42,7 @@ export interface VoiceSessionViewModel {
   attachFlowTextarea: (el: HTMLTextAreaElement | null) => () => void;
   startMicHoldOrTap: () => void;
   releaseMicHold: () => void;
+  cancelMicHold: () => void;
   toggleMicTap: () => void;
   finishListening: () => void;
   confirmSlip: () => void;
@@ -344,6 +345,16 @@ export function useVoiceSession(): VoiceSessionViewModel {
     holdStartedRef.current = false;
   }, []);
 
+  const cancelMicHold = useCallback(() => {
+    const driver = driverRef.current;
+    const heldMs = Date.now() - pointerDownAtRef.current;
+    if (driver && holdStartedRef.current && heldMs >= 350) {
+      driver.dispatch({ type: 'MIC_RELEASED' });
+    }
+    holdStartedRef.current = false;
+    suppressNextClickRef.current = false;
+  }, []);
+
   const toggleMicTap = useCallback(() => {
     const driver = driverRef.current;
     if (!driver) return;
@@ -478,6 +489,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
     attachFlowTextarea,
     startMicHoldOrTap,
     releaseMicHold,
+    cancelMicHold,
     toggleMicTap,
     finishListening,
     confirmSlip,

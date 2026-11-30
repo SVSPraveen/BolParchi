@@ -8,6 +8,7 @@ export interface DemoChipsProps {
   open: boolean;
   onSelectCase: (entry: DemoCaseEntry) => void;
   onClose?: () => void;
+  onOpenTrace?: () => void;
   inline?: boolean;
 }
 
@@ -15,6 +16,7 @@ export function DemoChips({
   open,
   onSelectCase,
   onClose,
+  onOpenTrace,
   inline = false,
 }: DemoChipsProps) {
   if (!open) return null;
@@ -32,15 +34,27 @@ export function DemoChips({
             {STRINGS.demo.subtitle}
           </p>
         </div>
-        {onClose ? (
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[56px] rounded-xl border-2 border-[#14329E] bg-[#EEF1F7] px-4 text-base font-bold text-[#14329E]"
-          >
-            {STRINGS.demo.close}
-          </button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-2">
+          {onOpenTrace ? (
+            <button
+              type="button"
+              data-testid="demo-open-trace-btn"
+              onClick={onOpenTrace}
+              className="min-h-[56px] rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E]"
+            >
+              {STRINGS.demo.traceButton}
+            </button>
+          ) : null}
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[56px] rounded-xl border-2 border-[#14329E] bg-[#EEF1F7] px-4 text-base font-bold text-[#14329E]"
+            >
+              {STRINGS.demo.close}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">

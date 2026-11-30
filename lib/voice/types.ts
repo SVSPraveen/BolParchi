@@ -67,6 +67,7 @@ export interface FlowFieldAdapter extends SttAdapter {
   readonly id: 'flowfield';
   attachTextarea(textarea: HTMLTextAreaElement | null): () => void;
   notifyInput(text: string, isComposing?: boolean): void;
+  setMinChars?(minChars: number): void;
   cancelPending(): void;
   submitNow(): boolean;
   getText(): string;
@@ -195,6 +196,7 @@ export interface SessionContext {
   ttsActive: boolean;
   ttsSpeakId: string | null;
   interimText: string;
+  lastReplyText?: string;
   finalTranscript: string;
   capturedConfidence?: number;
   audioBlobId?: string;
@@ -276,6 +278,7 @@ export type SessionEvent =
 
 export type SessionEffect =
   | { type: 'START_STT'; provider: SttProviderId; lang: SttLang; minChars?: number }
+  | { type: 'SET_FLOW_MIN_CHARS'; minChars: number }
   | { type: 'STOP_STT' }
   | { type: 'ABORT_STT' }
   | { type: 'CANCEL_FLOW_PENDING' }

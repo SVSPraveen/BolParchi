@@ -124,7 +124,7 @@ export default function SlipDetailPage() {
                 {STRINGS.slipDetail.copySlip}
               </button>
             </div>
-            <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm font-medium text-[#14329E]">
+            <pre className="mt-2 whitespace-pre-wrap break-words font-[inherit] text-sm font-medium text-[#14329E]">
               {waPayload.whatsappText}
             </pre>
           </section>
