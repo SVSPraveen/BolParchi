@@ -214,6 +214,39 @@ export interface TraceEntry {
   outputSummary: string;
 }
 
+export type PipelineExitReason = 'ready' | 'ask' | 'needs_repeat';
+
+export interface PipelineResult {
+  exit: PipelineExitReason;
+  state: PipelineState;
+  slip?: Slip;
+  question?: Question;
+  card?: ReceiptCardVM;
+  spoken: SpokenLines;
+  built?: BuiltOutput;
+  trace: TraceEntry[];
+  totalMs: number;
+  usedFallback: boolean;
+  engine: 'langgraph' | 'plain';
+}
+
+export interface VoiceActionResult {
+  action: 'confirm' | 'cancel' | 'repeat' | 'patched' | 'ask' | 'unknown';
+  intent: ParsedIntent;
+  changedFields: string[];
+  state: PipelineState;
+  slip?: Slip;
+  question?: Question;
+  card?: ReceiptCardVM;
+  spoken: SpokenLines;
+  built?: BuiltOutput;
+  whatsappText?: string;
+  whatsappLink?: string;
+  reminder?: Reminder;
+  trace: TraceEntry[];
+  engine: 'langgraph' | 'plain';
+}
+
 export interface PipelineInput {
   transcript: string;
   provider: string;

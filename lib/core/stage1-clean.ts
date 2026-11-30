@@ -637,13 +637,17 @@ function computeQuality(
   return { quality, needsRepeat };
 }
 
-export function cleanTranscript(
-  input: { transcript: string; confidence?: number; trade?: Trade },
-): CleanedTranscript {
-  const trade = input.trade ?? 'other';
-  const { normalized, noiseMarkerCount } = normalizeTranscriptText(input.transcript);
-  const withoutFillers = stripFillersAndStutters(normalized);
+export interface AlignedNumberSpan {
+  start: number;
+  end: number;
+  rawText: string;
+  value: number;
+}
 
+export function cleanNumbersStep(withoutFillers: string): {
+  cleanedText: string;
+  alignedSpans: AlignedNumberSpan[];
+} {
   // Extract number phrases and convert them to digits (skipping address-bound numbers)
   const rawTokens = tokenizeWordsWithBreaks(withoutFillers);
   const rawNumbers = extractNumbersFromText(withoutFillers);
@@ -654,7 +658,7 @@ export function cleanTranscript(
   // Build cleaned.text with spoken numbers replaced by digits, tracking new offsets
   let rebuilt = '';
   let cursor = 0;
-  const rewrittenSpans: { start: number; end: number; rawText: string; value: number }[] = [];
+  const rewrittenSpans: AlignedNumberSpan[] = [];
 
   for (const num of activeNumbers) {
     rebuilt += withoutFillers.slice(cursor, num.start);
@@ -681,10 +685,15 @@ export function cleanTranscript(
     end: Math.max(0, s.end - trimOffset),
   }));
 
-  // Step 4: Entity recognition on cleanedText
-  const entities = findEntitiesInText(cleanedText, trade);
+  return { cleanedText, alignedSpans };
+}
 
-  // Classify numberSpan roles using cleanedText + entities
+export function cleanEntitiesAndRolesStep(
+  cleanedText: string,
+  alignedSpans: AlignedNumberSpan[],
+  trade: Trade,
+): { entities: Entity[]; numberSpans: NumberSpan[] } {
+  const entities = findEntitiesInText(cleanedText, trade);
   const finalTokens = tokenizeWordsWithBreaks(cleanedText);
   const numberSpans: NumberSpan[] = alignedSpans.map((s) => ({
     start: s.start,
@@ -693,9 +702,28 @@ export function cleanTranscript(
     value: s.value,
     role: classifySpanRole(s, finalTokens, entities, alignedSpans),
   }));
+  return { entities, numberSpans };
+}
 
-  // Step 5: Quality gate
-  const { quality, needsRepeat } = computeQuality(
+export function cleanQualityStep(
+  cleanedText: string,
+  numberSpans: NumberSpan[],
+  entities: Entity[],
+  noiseMarkerCount: number,
+  confidence?: number,
+): { quality: number; needsRepeat: boolean } {
+  return computeQuality(cleanedText, numberSpans, entities, noiseMarkerCount, confidence);
+}
+
+export function cleanTranscript(
+  input: { transcript: string; confidence?: number; trade?: Trade },
+): CleanedTranscript {
+  const trade = input.trade ?? 'other';
+  const { normalized, noiseMarkerCount } = normalizeTranscriptText(input.transcript);
+  const withoutFillers = stripFillersAndStutters(normalized);
+  const { cleanedText, alignedSpans } = cleanNumbersStep(withoutFillers);
+  const { entities, numberSpans } = cleanEntitiesAndRolesStep(cleanedText, alignedSpans, trade);
+  const { quality, needsRepeat } = cleanQualityStep(
     cleanedText,
     numberSpans,
     entities,

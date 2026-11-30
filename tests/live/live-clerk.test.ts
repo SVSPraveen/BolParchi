@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import goldenCases from '@/data/golden_cases.json';
 import { resolvePatchViaLLM } from '@/app/api/patch/route';
+import { GET as processWarmGET, POST as processPOST } from '@/app/api/process/route';
 import { applySlipPatch } from '@/lib/core/patch';
+import { runPipelineGraph } from '@/lib/core/pipeline';
 import { stage1Clean } from '@/lib/core/stage1-clean';
 import { stage2Extract } from '@/lib/core/stage2-extract';
 import { stage3Verify } from '@/lib/core/stage3-verify';
@@ -410,5 +412,57 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
       expect(passedCount / UNSEEN_COLLOQUIAL_CASES.length).toBeGreaterThanOrEqual(0.83);
     },
     240_000,
+  );
+
+  it(
+    'runs M3 LangGraph pipeline + POST /api/process end-to-end on hero transcript within latency budget',
+    async () => {
+      // Warm up connection first (mirrors app-open warm-up ping)
+      const warmRes = await processWarmGET(
+        new Request('http://localhost/api/process?warm=1', {
+          method: 'GET',
+          headers: { 'x-forwarded-for': '192.0.2.99' },
+        }),
+      );
+      expect(warmRes.status).toBe(200);
+      await sleep(500);
+
+      const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+      const graphRes = await runPipelineGraph(
+        { transcript: g01.transcript!, provider: 'demo', trade: 'ac' },
+        { now: FIXED_NOW, settings: SETTINGS, timeoutMs: 3500 },
+      );
+
+      expect(graphRes.engine).toBe('langgraph');
+      expect(graphRes.exit).toBe('ready');
+      expect(graphRes.usedFallback).toBe(false);
+      expect(graphRes.slip?.total).toBe(2150);
+      expect(graphRes.spoken.display).toBe(g01.expect!.spokenCheck);
+      expect(graphRes.totalMs).toBeLessThan(3500);
+      console.info(`[M3 Live LangGraph G01] totalMs=${graphRes.totalMs}ms`);
+
+      await sleep(500);
+
+      const apiRes = await processPOST(
+        new Request('http://localhost/api/process', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.100' },
+          body: JSON.stringify({
+            transcript: g01.transcript!,
+            trade: 'ac',
+            now: FIXED_NOW,
+            settings: SETTINGS,
+          }),
+        }),
+      );
+      expect(apiRes.status).toBe(200);
+      const apiBody = await apiRes.json();
+      expect(apiBody.exit).toBe('ready');
+      expect(apiBody.slip.total).toBe(2150);
+      expect(apiBody.trace.map((t: { stage: number | string }) => t.stage)).toEqual(
+        expect.arrayContaining([1, 2, 3, 4]),
+      );
+    },
+    30_000,
   );
 });

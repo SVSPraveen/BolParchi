@@ -72,6 +72,17 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+export function nowIST(date: Date = new Date()): string {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const year = String(ist.getUTCFullYear()).padStart(4, '0');
+  const month = pad2(ist.getUTCMonth() + 1);
+  const day = pad2(ist.getUTCDate());
+  const hour = pad2(ist.getUTCHours());
+  const min = pad2(ist.getUTCMinutes());
+  const sec = pad2(ist.getUTCSeconds());
+  return `${year}-${month}-${day}T${hour}:${min}:${sec}+05:30`;
+}
+
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
