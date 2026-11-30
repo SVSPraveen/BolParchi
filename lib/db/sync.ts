@@ -159,6 +159,19 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
         }
 
         const tsDone = getNow();
+        await logMetricEventToDb(db, {
+          type: 'stage_done',
+          ts: tsDone,
+          slipId: item.jobId,
+          data: {
+            totalMs: result.totalMs,
+            exit: result.exit,
+            usedFallback: result.usedFallback,
+            engine: result.engine,
+            source: 'outbox_sync',
+          },
+        });
+
         if (result.slip) {
           const nextStatus: Slip['status'] =
             result.exit === 'ask' ? 'needs_input' : 'confirmed';
@@ -196,7 +209,6 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
             ts: tsDone,
             slipId: item.jobId,
             data: {
-              customerName,
               total: updatedSlip.total,
               exit: result.exit,
             },

@@ -356,13 +356,22 @@ export default function SettingsPage() {
         </section>
       ) : null}
 
-      {/* Diagnostics */}
-      <Link
-        href="/spike"
-        className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E]"
-      >
-        {STRINGS.settings.diagnosticsLink}
-      </Link>
+      {/* Impact & Diagnostics */}
+      <div className="flex flex-col gap-2.5">
+        <Link
+          href="/impact"
+          data-testid="settings-impact-link"
+          className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#14329E] bg-[#FFF2A8] px-4 text-base font-extrabold text-[#14329E]"
+        >
+          {STRINGS.settings.impactLink}
+        </Link>
+        <Link
+          href="/spike"
+          className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E]"
+        >
+          {STRINGS.settings.diagnosticsLink}
+        </Link>
+      </div>
 
       {/* Privacy & Delete All */}
       <section className="flex flex-col gap-3 rounded-xl border-2 border-[#B3121F] bg-white p-4">

@@ -60,6 +60,7 @@ export function BolParchiApp() {
     readSavedSlip,
     markReminderPaid,
     dismissReminder,
+    recordKeyboardEdit,
     resetToIdle,
   } = useVoiceSession();
 
@@ -221,12 +222,19 @@ export function BolParchiApp() {
       {/* HOME CONTENT */}
       {isHomePhase ? (
         <div className="flex flex-col gap-4">
-          <section className="rounded-xl border-2 border-[#14329E] bg-white p-3.5 shadow-sm">
+          <section className="flex items-center justify-between gap-2 rounded-xl border-2 border-[#14329E] bg-white p-3.5 shadow-sm">
             <p className="tabular-nums text-[22px] font-extrabold text-[#14329E]">
               {STRINGS.home.todaySummary
                 .replace('{total}', formatINR(todayStats.totalAmount))
                 .replace('{count}', String(todayStats.slipCount))}
             </p>
+            <Link
+              href="/impact"
+              data-testid="home-impact-link"
+              className="flex min-h-[56px] shrink-0 items-center justify-center rounded-xl border-2 border-[#14329E] bg-[#FFF2A8] px-3.5 text-sm font-extrabold text-[#14329E] active:bg-[#FFC53D]"
+            >
+              {STRINGS.home.impactLink}
+            </Link>
           </section>
 
           <DueBanner
@@ -249,6 +257,7 @@ export function BolParchiApp() {
               <DemoChips
                 open={true}
                 inline={true}
+                onOpenTrace={() => setTraceOpen(true)}
                 onSelectCase={(entry) => {
                   setDemoOpen(false);
                   triggerDemoCase(entry);
@@ -461,6 +470,7 @@ export function BolParchiApp() {
             onCancelPending={cancelFlowPending}
             onSubmitNow={submitFlowNow}
             onSwitchToMic={() => switchInputMode('webspeech')}
+            onKeyboardEdit={recordKeyboardEdit}
           />
         ) : null}
 
@@ -532,6 +542,7 @@ export function BolParchiApp() {
               onCancelPending={cancelFlowPending}
               onSubmitNow={submitFlowNow}
               onSwitchToMic={() => switchInputMode('webspeech')}
+              onKeyboardEdit={recordKeyboardEdit}
             />
           ) : (
             <div className="flex flex-col items-center gap-2">
@@ -560,6 +571,7 @@ export function BolParchiApp() {
                 attachTextarea={attachFlowTextarea}
                 onCancelPending={cancelFlowPending}
                 onSubmitNow={submitFlowNow}
+                onKeyboardEdit={recordKeyboardEdit}
               />
             ) : null}
 

@@ -10,6 +10,7 @@ export interface SpeechBoxProps {
   onCancelPending: () => void;
   onSubmitNow: () => void;
   onSwitchToMic?: () => void;
+  onKeyboardEdit?: () => void;
   autoFocus?: boolean;
   placeholder?: string;
 }
@@ -21,6 +22,7 @@ export function SpeechBox({
   onCancelPending,
   onSubmitNow,
   onSwitchToMic,
+  onKeyboardEdit,
   autoFocus = true,
   placeholder,
 }: SpeechBoxProps) {
@@ -59,6 +61,20 @@ export function SpeechBox({
         ref={ref}
         rows={3}
         defaultValue={value}
+        onKeyDown={(e) => {
+          if (
+            onKeyboardEdit &&
+            !e.nativeEvent?.isComposing &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            (e.key === 'Backspace' ||
+              e.key === 'Delete' ||
+              (e.key.length === 1 && e.key !== 'Process'))
+          ) {
+            onKeyboardEdit();
+          }
+        }}
         placeholder={placeholder ?? STRINGS.listening.flowPlaceholder}
         className="w-full resize-none rounded-lg border-2 border-[#9AA3B5] bg-[#EEF1F7] p-3 text-[18px] font-medium leading-snug text-[#14329E] placeholder:text-[#14329E] focus:border-[#14329E] focus:outline-none"
       />

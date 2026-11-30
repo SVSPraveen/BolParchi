@@ -146,7 +146,9 @@ export interface DbAdapter {
   };
   events: {
     add(record: Omit<MetricEventRecord, 'id'>): Promise<number>;
+    bulkAdd?(records: Array<Omit<MetricEventRecord, 'id'>>): Promise<void>;
     list(): Promise<MetricEventRecord[]>;
+    deleteSeeded(): Promise<number>;
     clear(): Promise<void>;
   };
   settings: {
@@ -199,7 +201,12 @@ export function createDexieDbAdapter(db: BolParchiDB): DbAdapter {
     },
     events: {
       add: (record) => db.events.add(record as MetricEventRecord),
+      bulkAdd: async (records) => {
+        if (records.length === 0) return;
+        await db.events.bulkAdd(records as MetricEventRecord[]);
+      },
       list: () => db.events.orderBy('id').toArray(),
+      deleteSeeded: () => db.events.filter((e) => Boolean(e.seeded)).delete(),
       clear: () => db.events.clear(),
     },
     settings: {
@@ -326,7 +333,23 @@ export function createMemoryDbAdapter(): DbAdapter {
         eventsList.push({ ...record, id: eventSeq });
         return eventSeq;
       },
+      bulkAdd: async (records) => {
+        for (const record of records) {
+          eventSeq += 1;
+          eventsList.push({ ...record, id: eventSeq });
+        }
+      },
       list: async () => [...eventsList],
+      deleteSeeded: async () => {
+        let removed = 0;
+        for (let i = eventsList.length - 1; i >= 0; i -= 1) {
+          if (eventsList[i]?.seeded) {
+            eventsList.splice(i, 1);
+            removed += 1;
+          }
+        }
+        return removed;
+      },
       clear: async () => {
         eventsList.length = 0;
       },
@@ -508,6 +531,9 @@ export async function saveSentJobToDb(
     built?: BuiltOutput;
     reminder?: Reminder;
     audioDataUrl?: string;
+    sessionId?: string;
+    durationMs?: number;
+    keyboardEdits?: number;
     now?: string;
   },
 ): Promise<JobRecord> {
@@ -564,11 +590,14 @@ export async function saveSentJobToDb(
   await db.events.add({
     type: 'slip_sent',
     ts,
+    ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
     slipId: jobId,
     data: {
       total: normalizedSlip.total,
       pending: normalizedSlip.pending?.amount ?? 0,
       trade: normalizedSlip.trade,
+      ...(payload.durationMs !== undefined ? { durationMs: Math.max(0, Math.round(payload.durationMs)) } : {}),
+      keyboardEdits: payload.keyboardEdits ?? 0,
     },
   });
 

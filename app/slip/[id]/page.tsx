@@ -22,6 +22,7 @@ import {
   saveSentJobToDb,
 } from '@/lib/db/schema';
 import { STRINGS } from '@/lib/i18n/strings';
+import { logMetricEvent } from '@/lib/metrics/events';
 import {
   DEFAULT_APP_SETTINGS,
   getBrowserLocalStore,
@@ -59,6 +60,7 @@ export default function SlipDetailPage() {
   const [playingAudio, setPlayingAudio] = useState(false);
   const [whatsappPopupBlocked, setWhatsappPopupBlocked] = useState(false);
   const [answerDraft, setAnswerDraft] = useState('');
+  const [keyboardEdits, setKeyboardEdits] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const ttsRef = useRef<ReturnType<typeof createTtsController> | null>(null);
@@ -178,9 +180,21 @@ export default function SlipDetailPage() {
     );
   };
 
-  const handleAnswerQuestion = async (chipText: string) => {
+  const handleAnswerQuestion = async (
+    chipText: string,
+    source: 'chip' | 'keyboard' = 'chip',
+  ) => {
     if (!record || !pendingQuestion) return;
     const now = nowIST();
+    if (source === 'keyboard') {
+      setKeyboardEdits((c) => c + 1);
+      void logMetricEvent(db, {
+        type: 'keyboard_edit',
+        ts: now,
+        slipId: record.id,
+        data: { source: 'slip_detail', field: pendingQuestion.type },
+      });
+    }
     const intent = parseIntent(chipText, record.slip, pendingQuestion);
     if (intent.intent === 'unknown') return;
     const patched = applySlipPatch(record.slip, intent, now);
@@ -210,6 +224,17 @@ export default function SlipDetailPage() {
       built: normalizedBuilt,
       reminder: nextReminder,
       updatedAt: now,
+    });
+
+    void logMetricEvent(db, {
+      type: 'fix_applied',
+      ts: now,
+      slipId: record.id,
+      data: {
+        intent: intent.intent,
+        changedFields: patched.changedFields,
+        source: source === 'keyboard' ? 'keyboard' : 'chip',
+      },
     });
 
     setRecord({
@@ -260,11 +285,20 @@ export default function SlipDetailPage() {
       ...(nextReminder ? { reminder: nextReminder } : {}),
     };
 
+    const createdMs = Date.parse(record.slip.createdAt || record.savedAt);
+    const nowMs = Date.parse(now);
+    const durationMs =
+      Number.isFinite(createdMs) && Number.isFinite(nowMs) && nowMs >= createdMs
+        ? nowMs - createdMs
+        : undefined;
+
     await saveSentJobToDb(db, {
       jobId: record.id,
       slip: lockedSlip,
       built: nextBuilt,
       reminder: nextReminder,
+      durationMs,
+      keyboardEdits,
       now,
     });
     store.saveSentSlip({
@@ -370,7 +404,7 @@ export default function SlipDetailPage() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (answerDraft.trim()) {
-                      void handleAnswerQuestion(answerDraft.trim());
+                      void handleAnswerQuestion(answerDraft.trim(), 'keyboard');
                     }
                   }}
                   className="flex gap-2"

@@ -25,6 +25,12 @@ import {
 import { formatSlipReadyToast, syncOutbox } from '@/lib/db/sync';
 import { STRINGS } from '@/lib/i18n/strings';
 import {
+  createSessionTelemetryTracker,
+  logMetricEvent,
+  summarizeTraceStages,
+  type SessionTelemetryTracker,
+} from '@/lib/metrics/events';
+import {
   DEFAULT_APP_SETTINGS,
   getBrowserLocalStore,
   type AppSettings,
@@ -83,6 +89,7 @@ export interface VoiceSessionViewModel {
   readSavedSlip: (rec: SavedSlipRecord) => void;
   markReminderPaid: (slipId: string) => Promise<void>;
   dismissReminder: (slipId: string) => Promise<void>;
+  recordKeyboardEdit: () => void;
   resetToIdle: () => void;
   refreshStore: () => void;
 }
@@ -136,6 +143,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
   const pointerDownAtRef = useRef(0);
   const suppressNextClickRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
+  const telemetryTrackerRef = useRef<SessionTelemetryTracker | null>(null);
   const draftSaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const syncToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -231,6 +239,9 @@ export function useVoiceSession(): VoiceSessionViewModel {
 
     const micMonitor = createMicLevelMonitor();
 
+    const telemetry = createSessionTelemetryTracker(createJobId);
+    telemetryTrackerRef.current = telemetry;
+
     const driver = createVoiceSessionDriver({
       initialState: {
         provider: initialSettings.inputMode,
@@ -246,7 +257,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
           driver.dispatch({ type: 'SET_ONLINE', online: false });
           throw createOfflinePipelineError();
         }
-        return runClientPipeline(input, {
+        const res = await runClientPipeline(input, {
           mode: opts?.mode,
           settings: opts?.settings ?? settingsRef.current,
           fetchImpl: async (reqInfo, reqInit) => {
@@ -269,6 +280,22 @@ export function useVoiceSession(): VoiceSessionViewModel {
           }
           throw err;
         });
+
+        void logMetricEvent(db, {
+          type: 'stage_done',
+          sessionId: telemetry.getSnapshot()?.sessionId,
+          slipId: activeJobIdRef.current ?? undefined,
+          data: {
+            totalMs: res.totalMs,
+            exit: res.exit,
+            usedFallback: res.usedFallback,
+            engine: res.engine,
+            stages: summarizeTraceStages(res.trace),
+            source: 'live',
+          },
+        });
+
+        return res;
       },
       applyReply: async (pipelineState, utterance, opts) => {
         const nextSlipNo = await peekNextSlipNoInDb(db);
@@ -341,6 +368,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
           await enqueueOutboxItem(db, {
             jobId: ensured.jobId,
             op: 'process',
+            sessionId: telemetry.getSnapshot()?.sessionId,
             payload: {
               transcript: payload.transcript,
               provider: payload.provider,
@@ -392,11 +420,19 @@ export function useVoiceSession(): VoiceSessionViewModel {
             reminder: savedReminder,
           });
 
+          const telemetrySnapshot = telemetry.getSnapshot();
+          const durationMs = telemetrySnapshot
+            ? Math.max(0, Date.now() - telemetrySnapshot.captureStartedAt)
+            : undefined;
+
           await saveSentJobToDb(db, {
             jobId,
             slip: savedSlip,
             built: currentDriverState.built,
             reminder: savedReminder,
+            sessionId: telemetrySnapshot?.sessionId,
+            durationMs,
+            keyboardEdits: telemetrySnapshot?.keyboardEdits ?? 0,
           });
 
           if (!mounted) return;
@@ -411,7 +447,19 @@ export function useVoiceSession(): VoiceSessionViewModel {
     });
 
     driverRef.current = driver;
+    let prevSession = driver.getState();
     const unsub = driver.subscribe((next) => {
+      const prev = prevSession;
+      prevSession = next;
+      const emitted = telemetry.onTransition(
+        prev,
+        next,
+        Date.now(),
+        activeJobIdRef.current ?? undefined,
+      );
+      for (const ev of emitted) {
+        void logMetricEvent(db, ev);
+      }
       setSession(next);
     });
 
@@ -563,6 +611,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
   const startMicHoldOrTap = useCallback(() => {
     const driver = driverRef.current;
     if (!driver) return;
+    telemetryTrackerRef.current?.setInputSource('voice');
     pointerDownAtRef.current = Date.now();
     suppressNextClickRef.current = false;
     const current = driver.getState();
@@ -636,6 +685,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
   }, []);
 
   const startFix = useCallback(() => {
+    telemetryTrackerRef.current?.setInputSource('voice');
     driverRef.current?.dispatch({ type: 'FIX_TAPPED' });
   }, []);
 
@@ -648,8 +698,19 @@ export function useVoiceSession(): VoiceSessionViewModel {
   }, []);
 
   const selectChip = useCallback((text: string) => {
+    telemetryTrackerRef.current?.setInputSource('chip');
     driverRef.current?.dispatch({ type: 'CHIP_SELECTED', text });
   }, []);
+
+  const recordKeyboardEdit = useCallback(() => {
+    const ev = telemetryTrackerRef.current?.recordKeyboardEdit(
+      driverRef.current?.getState().status,
+      activeJobIdRef.current ?? undefined,
+    );
+    if (ev) {
+      void logMetricEvent(db, ev);
+    }
+  }, [db]);
 
   const triggerDemoCase = useCallback((entry: DemoCaseEntry) => {
     const driver = driverRef.current;
@@ -779,6 +840,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
     readSavedSlip,
     markReminderPaid,
     dismissReminder,
+    recordKeyboardEdit,
     resetToIdle,
     refreshStore: () => {
       void refreshStore();

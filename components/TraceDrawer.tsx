@@ -18,11 +18,19 @@ function formatStageTag(stage: TraceEntry['stage']): string {
 export function TraceDrawer({ open, trace, onClose }: TraceDrawerProps) {
   if (!open) return null;
 
+  const totalMs = trace.reduce((sum, entry) => sum + entry.ms, 0);
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={STRINGS.trace.title}
+      data-testid="trace-drawer"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3"
     >
       <div className="flex max-h-[82vh] w-full max-w-[480px] flex-col rounded-2xl border-2 border-[#14329E] bg-white p-4 text-[#14329E] shadow-xl">
@@ -34,6 +42,13 @@ export function TraceDrawer({ open, trace, onClose }: TraceDrawerProps) {
             <p className="text-sm font-medium text-[#14329E]">
               {STRINGS.trace.subtitle}
             </p>
+            {trace.length > 0 ? (
+              <p className="mt-0.5 font-mono text-sm font-bold tabular-nums text-[#B3121F]">
+                {STRINGS.trace.summaryLabel
+                  .replace('{count}', String(trace.length))
+                  .replace('{ms}', String(Math.round(totalMs)))}
+              </p>
+            ) : null}
           </div>
           <button
             type="button"

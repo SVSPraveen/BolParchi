@@ -1,6 +1,7 @@
-const CACHE_VERSION = 'bolparchi-shell-v2';
+const CACHE_VERSION = 'bolparchi-shell-v3';
 const APP_SHELL_URLS = [
   '/',
+  '/impact',
   '/settings',
   '/spike',
   '/slip/shell',
@@ -8,11 +9,10 @@ const APP_SHELL_URLS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
 ];
-const OPTIONAL_SHELL_URLS = ['/impact'];
 const STATIC_ASSET_REGEX = /\/_next\/static\/[^"'\s<>\\]+\.(?:js|css|woff2?|ttf|svg|png)/g;
 
 async function warmShellStaticAssets(cache) {
-  const htmlUrls = ['/', '/settings', '/spike', '/slip/shell'];
+  const htmlUrls = ['/', '/impact', '/settings', '/spike', '/slip/shell'];
   const assetUrls = new Set();
 
   await Promise.allSettled(
@@ -47,14 +47,6 @@ self.addEventListener('install', (event) => {
       .open(CACHE_VERSION)
       .then(async (cache) => {
         await cache.addAll(APP_SHELL_URLS);
-        await Promise.allSettled(
-          OPTIONAL_SHELL_URLS.map(async (optUrl) => {
-            const res = await fetch(optUrl);
-            if (res.ok) {
-              await cache.put(optUrl, res);
-            }
-          }),
-        );
         await warmShellStaticAssets(cache);
       })
       .then(() => self.skipWaiting()),

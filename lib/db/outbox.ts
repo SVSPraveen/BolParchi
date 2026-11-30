@@ -5,6 +5,7 @@ export interface EnqueueOutboxInput {
   jobId: string;
   op: OutboxItem['op'];
   payload: OutboxPayload;
+  sessionId?: string;
   now?: string;
 }
 
@@ -51,6 +52,7 @@ export async function enqueueOutboxItem(
   await db.events.add({
     type: 'offline_saved',
     ts,
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     slipId: input.jobId,
     data: {
       op: input.op,
