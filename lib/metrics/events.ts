@@ -3,10 +3,13 @@ import type { PipelineExitReason, TraceEntry, Trade } from '@/lib/core/types';
 import {
   createJobId,
   logMetricEventToDb,
+  sanitizeTelemetryData,
   type DbAdapter,
   type MetricEventRecord,
 } from '@/lib/db/schema';
 import type { SessionContext } from '@/lib/voice/types';
+
+export { sanitizeTelemetryData };
 
 export const METRIC_EVENT_NAMES = [
   'capture_started',
@@ -35,25 +38,6 @@ export const IMPACT_TARGETS = {
 const IMPACT_DEMO_SETTING_KEY = 'impact_demo_mode';
 const DAY_MS = 86_400_000;
 const TWO_MINUTES_MS = 120_000;
-
-const BLOCKED_PII_KEYS = new Set([
-  'customer',
-  'customername',
-  'customerphone',
-  'phone',
-  'phonenumber',
-  'mobile',
-  'mobilenumber',
-  'tel',
-  'telephone',
-  'transcript',
-  'rawtranscript',
-  'cleantranscript',
-  'workerphone',
-  'workername',
-]);
-
-const PHONE_VALUE_REGEX = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\b\d{10,12}\b/g;
 
 export interface StageTimingSummary {
   stage: TraceEntry['stage'];
@@ -173,34 +157,6 @@ export interface ImpactMetricsSummary {
   syncedCount: number;
 }
 
-function sanitizeValue(value: unknown): unknown {
-  if (typeof value === 'string') {
-    return value.replace(PHONE_VALUE_REGEX, '[redacted]');
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeValue(item));
-  }
-  if (value !== null && typeof value === 'object') {
-    return sanitizeTelemetryData(value as Record<string, unknown>);
-  }
-  return value;
-}
-
-export function sanitizeTelemetryData(
-  data?: Record<string, unknown>,
-): Record<string, unknown> {
-  if (!data) return {};
-  const clean: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    if (BLOCKED_PII_KEYS.has(key.toLowerCase())) {
-      continue;
-    }
-    if (value === undefined) continue;
-    clean[key] = sanitizeValue(value);
-  }
-  return clean;
-}
-
 export function summarizeTraceStages(trace: TraceEntry[]): StageTimingSummary[] {
   const byStage = new Map<TraceEntry['stage'], number>();
   for (const entry of trace) {
@@ -254,10 +210,11 @@ export function computeImpactMetrics(
   const activeEvents = useDemo ? seededEvents : realEvents;
 
   const captureStartedByKey = new Map<string, number>();
+  const slipIdToStartKey = new Map<string, string>();
   const keyboardSessions = new Set<string>();
   const sentSlipsByKey = new Map<
     string,
-    { tsMs: number; sessionKey?: string; durationMs?: number; keyboardEdits: number }
+    { tsMs: number; sessionKey?: string; slipId?: string; durationMs?: number; keyboardEdits: number }
   >();
   const checkGroups = new Map<
     string,
@@ -278,6 +235,9 @@ export function computeImpactMetrics(
     const tsMs = toTimestampMs(ev.ts);
     const data = ev.data ?? {};
     const groupKey = ev.sessionId ?? ev.slipId ?? `idx-${idx}`;
+    if (ev.slipId && ev.sessionId && !slipIdToStartKey.has(ev.slipId)) {
+      slipIdToStartKey.set(ev.slipId, ev.sessionId);
+    }
 
     switch (ev.type) {
       case 'capture_started': {
@@ -293,7 +253,9 @@ export function computeImpactMetrics(
         break;
       }
       case 'slip_sent': {
-        const sentKey = ev.sessionId ?? ev.slipId ?? `sent-${idx}`;
+        const mappedSessionKey =
+          ev.sessionId ?? (ev.slipId ? slipIdToStartKey.get(ev.slipId) : undefined);
+        const sentKey = mappedSessionKey ?? ev.slipId ?? `sent-${idx}`;
         const existing = sentSlipsByKey.get(sentKey);
         if (!existing || tsMs >= existing.tsMs) {
           const rawDuration =
@@ -306,7 +268,8 @@ export function computeImpactMetrics(
               : 0;
           sentSlipsByKey.set(sentKey, {
             tsMs,
-            sessionKey: ev.sessionId ?? ev.slipId,
+            sessionKey: mappedSessionKey ?? ev.slipId,
+            slipId: ev.slipId,
             durationMs: rawDuration,
             keyboardEdits: rawKeyboardEdits,
           });
@@ -391,7 +354,8 @@ export function computeImpactMetrics(
           : undefined;
     const hadKeyboardEdit =
       sent.keyboardEdits > 0 ||
-      (sent.sessionKey !== undefined && keyboardSessions.has(sent.sessionKey));
+      (sent.sessionKey !== undefined && keyboardSessions.has(sent.sessionKey)) ||
+      (sent.slipId !== undefined && keyboardSessions.has(sent.slipId));
 
     if (!hadKeyboardEdit && elapsedMs !== undefined && elapsedMs <= TWO_MINUTES_MS) {
       qualifyingSentCount += 1;
@@ -435,9 +399,10 @@ export function computeImpactMetrics(
     (s) => s.tsMs >= sevenDaysAgoMs && s.tsMs <= nowMs + 60_000,
   ).length;
 
+  const validSentMs = sentEntries.map((s) => s.tsMs).filter((ms) => ms > 0);
   let jobsPerWeek: number | null = null;
   if (totalSentJobs > 0) {
-    const earliestSentMs = Math.min(...sentEntries.map((s) => s.tsMs));
+    const earliestSentMs = validSentMs.length > 0 ? Math.min(...validSentMs) : nowMs;
     const spanDays = Math.max(0, (nowMs - earliestSentMs) / DAY_MS);
     if (spanDays <= 7) {
       jobsPerWeek = totalSentJobs;
@@ -669,7 +634,6 @@ export function generateSeeded60DayEvents(
           data: {
             speakId: 's07-fixed',
             isFirstTry: false,
-            endToCheckMs: checkLatencyMs + 400,
             total,
           },
         });
@@ -784,12 +748,14 @@ export interface SessionTelemetrySnapshot {
   checksSpoken: number;
   checkResultLoggedForAttempt: number;
   hadFix: boolean;
+  hadQuestion: boolean;
   lastInputSource: 'voice' | 'chip';
 }
 
 export interface SessionTelemetryTracker {
   getSnapshot(): SessionTelemetrySnapshot | null;
   setInputSource(source: 'voice' | 'chip'): void;
+  clearPendingKeyboardEdit(): void;
   recordKeyboardEdit(
     status: SessionContext['status'] | undefined,
     slipId?: string,
@@ -814,6 +780,9 @@ export function createSessionTelemetryTracker(
       if (current) {
         current.lastInputSource = source;
       }
+    },
+    clearPendingKeyboardEdit() {
+      pendingKeyboardEdit = false;
     },
     recordKeyboardEdit(status, slipId) {
       if (
@@ -844,7 +813,7 @@ export function createSessionTelemetryTracker(
       if (prev.status !== 'listening' && next.status === 'listening') {
         const isRetry = prev.status === 'noisy_retry' && current !== null;
         if (!isRetry) {
-          const hadPendingKb = pendingKeyboardEdit;
+          const hadPendingKb = pendingKeyboardEdit && next.provider === 'flowfield';
           pendingKeyboardEdit = false;
           current = {
             sessionId: createId('sess'),
@@ -855,12 +824,14 @@ export function createSessionTelemetryTracker(
             checksSpoken: 0,
             checkResultLoggedForAttempt: 0,
             hadFix: false,
+            hadQuestion: false,
             lastInputSource: 'voice',
           };
           if (hadPendingKb) {
             emitted.push({
               type: 'keyboard_edit',
               sessionId: current.sessionId,
+              ...(slipId ? { slipId } : {}),
               data: { source: 'speech_box' },
             });
           }
@@ -890,11 +861,13 @@ export function createSessionTelemetryTracker(
           checksSpoken: 0,
           checkResultLoggedForAttempt: 0,
           hadFix: false,
+          hadQuestion: false,
           lastInputSource: 'voice',
         };
         emitted.push({
           type: 'capture_started',
           sessionId: current.sessionId,
+          ...(slipId ? { slipId } : {}),
           data: {
             provider: next.provider,
             trade: next.trade,
@@ -904,6 +877,7 @@ export function createSessionTelemetryTracker(
         emitted.push({
           type: 'capture_ended',
           sessionId: current.sessionId,
+          ...(slipId ? { slipId } : {}),
           data: {
             provider: next.provider,
             hasTranscript: Boolean(next.finalTranscript.trim()),
@@ -1014,6 +988,9 @@ export function createSessionTelemetryTracker(
               source: current?.lastInputSource ?? 'voice',
             },
           });
+          if (current) {
+            current.lastInputSource = 'voice';
+          }
         }
       } else if (
         (prev.status === 'confirming' ||
@@ -1048,6 +1025,9 @@ export function createSessionTelemetryTracker(
         !next.ttsSpeakId?.startsWith('reask-') &&
         (prev.status !== 'asking' || prev.question?.id !== next.question.id)
       ) {
+        if (current) {
+          current.hadQuestion = true;
+        }
         emitted.push({
           type: 'question_asked',
           sessionId: current?.sessionId,
@@ -1076,7 +1056,11 @@ export function createSessionTelemetryTracker(
           ? !isRepeatSpeak && current.checksSpoken === 1
           : !isRepeatSpeak;
         const endToCheckMs =
-          !isRepeatSpeak && current && current.captureEndedAt !== null
+          !isRepeatSpeak &&
+          current &&
+          current.checksSpoken === 1 &&
+          !current.hadQuestion &&
+          current.captureEndedAt !== null
             ? Math.max(0, nowMs - current.captureEndedAt)
             : undefined;
         emitted.push({

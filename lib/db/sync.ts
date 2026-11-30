@@ -162,6 +162,7 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
         await logMetricEventToDb(db, {
           type: 'stage_done',
           ts: tsDone,
+          ...(item.sessionId ? { sessionId: item.sessionId } : {}),
           slipId: item.jobId,
           data: {
             totalMs: result.totalMs,
@@ -207,6 +208,7 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
           await logMetricEventToDb(db, {
             type: 'synced',
             ts: tsDone,
+            ...(item.sessionId ? { sessionId: item.sessionId } : {}),
             slipId: item.jobId,
             data: {
               total: updatedSlip.total,

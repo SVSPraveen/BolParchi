@@ -57,7 +57,7 @@ function PilotMetricCard({
         ) : null}
       </div>
 
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="tabular-nums text-[36px] font-extrabold leading-none text-[#14329E]">
           {valueText}
         </p>
@@ -96,7 +96,7 @@ export function ImpactView({
     metrics.p50EndToCheckMs <= IMPACT_TARGETS.p50EndToCheckMs;
 
   return (
-    <div className="flex flex-col gap-4 pb-8">
+    <div aria-busy={loading} className="flex flex-col gap-4 pb-8">
       <header className="flex items-center justify-between gap-2 border-b-2 border-[#9AA3B5] pb-3">
         <div className="min-w-0">
           <h1 className="text-[24px] font-extrabold leading-tight text-[#14329E]">

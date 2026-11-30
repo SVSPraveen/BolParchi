@@ -1,5 +1,10 @@
 import { nowIST } from '@/lib/core/dates';
-import type { DbAdapter, OutboxItem, OutboxPayload } from '@/lib/db/schema';
+import {
+  logMetricEventToDb,
+  type DbAdapter,
+  type OutboxItem,
+  type OutboxPayload,
+} from '@/lib/db/schema';
 
 export interface EnqueueOutboxInput {
   jobId: string;
@@ -30,6 +35,7 @@ export async function enqueueOutboxItem(
   if (duplicate && duplicate.id !== undefined) {
     const updated: OutboxItem = {
       ...duplicate,
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
       payload: input.payload,
       status: 'pending',
       updatedAt: ts,
@@ -40,6 +46,7 @@ export async function enqueueOutboxItem(
 
   const newItem: Omit<OutboxItem, 'id'> = {
     jobId: input.jobId,
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     op: input.op,
     payload: input.payload,
     status: 'pending',
@@ -49,7 +56,7 @@ export async function enqueueOutboxItem(
   };
   const id = await db.outbox.add(newItem);
 
-  await db.events.add({
+  await logMetricEventToDb(db, {
     type: 'offline_saved',
     ts,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),

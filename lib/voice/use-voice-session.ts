@@ -306,7 +306,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
         });
       },
       saveDraftBeforeNetwork: (payload) => {
-        const jobId = createJobId('job');
+        const jobId = activeJobIdRef.current ?? createJobId('job');
         activeJobIdRef.current = jobId;
         const current = driver.getState();
 
@@ -319,6 +319,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
 
         const work = saveDraftBeforeNetworkToDb(db, {
           jobId,
+          sessionId: telemetry.getSnapshot()?.sessionId,
           transcript: payload.transcript,
           provider: payload.provider,
           lang: current.lang,
@@ -339,6 +340,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
         const hadActiveJob = activeJobIdRef.current !== null;
         const jobId = activeJobIdRef.current ?? createJobId('job');
         activeJobIdRef.current = jobId;
+        const currentSessionId = telemetry.getSnapshot()?.sessionId;
 
         if (!hadActiveJob) {
           store.saveDraft({
@@ -356,6 +358,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
             ? { jobId: existingJob.id, audioId: existingJob.audioId ?? payload.audioBlobId }
             : await saveDraftBeforeNetworkToDb(db, {
                 jobId,
+                sessionId: currentSessionId,
                 transcript: payload.transcript,
                 provider: payload.provider,
                 lang: current.lang,
@@ -368,7 +371,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
           await enqueueOutboxItem(db, {
             jobId: ensured.jobId,
             op: 'process',
-            sessionId: telemetry.getSnapshot()?.sessionId,
+            sessionId: currentSessionId,
             payload: {
               transcript: payload.transcript,
               provider: payload.provider,
@@ -393,6 +396,10 @@ export function useVoiceSession(): VoiceSessionViewModel {
         const currentDriverState = driver.getState();
         const jobId = activeJobIdRef.current ?? payload.slip.id;
         activeJobIdRef.current = null;
+        const telemetrySnapshot = telemetry.getSnapshot();
+        const durationMs = telemetrySnapshot
+          ? Math.max(0, Date.now() - telemetrySnapshot.captureStartedAt)
+          : undefined;
 
         const work = (async () => {
           await draftSaveChainRef.current.catch(() => undefined);
@@ -420,11 +427,6 @@ export function useVoiceSession(): VoiceSessionViewModel {
             reminder: savedReminder,
           });
 
-          const telemetrySnapshot = telemetry.getSnapshot();
-          const durationMs = telemetrySnapshot
-            ? Math.max(0, Date.now() - telemetrySnapshot.captureStartedAt)
-            : undefined;
-
           await saveSentJobToDb(db, {
             jobId,
             slip: savedSlip,
@@ -451,12 +453,26 @@ export function useVoiceSession(): VoiceSessionViewModel {
     const unsub = driver.subscribe((next) => {
       const prev = prevSession;
       prevSession = next;
+      const isFreshListeningStart =
+        prev.status !== 'listening' &&
+        next.status === 'listening' &&
+        prev.status !== 'noisy_retry';
+      const isDirectProcessingStart =
+        prev.status !== 'listening' &&
+        prev.status !== 'processing' &&
+        next.status === 'processing';
+      if (isFreshListeningStart || isDirectProcessingStart) {
+        activeJobIdRef.current = createJobId('job');
+      }
       const emitted = telemetry.onTransition(
         prev,
         next,
         Date.now(),
         activeJobIdRef.current ?? undefined,
       );
+      if (next.status === 'idle' && prev.status !== 'idle') {
+        activeJobIdRef.current = null;
+      }
       for (const ev of emitted) {
         void logMetricEvent(db, ev);
       }
@@ -715,12 +731,14 @@ export function useVoiceSession(): VoiceSessionViewModel {
   const triggerDemoCase = useCallback((entry: DemoCaseEntry) => {
     const driver = driverRef.current;
     if (!driver) return;
+    telemetryTrackerRef.current?.clearPendingKeyboardEdit();
     driver.dispatch({ type: 'SET_TRADE', trade: entry.trade });
     driver.getDemoAdapter().triggerCase(entry.id);
   }, []);
 
   const switchInputMode = useCallback(
     (mode: 'webspeech' | 'flowfield') => {
+      telemetryTrackerRef.current?.clearPendingKeyboardEdit();
       const updated = store.saveSettings({
         ...settingsRef.current,
         inputMode: mode,

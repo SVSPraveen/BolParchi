@@ -22,6 +22,7 @@ export interface AppSettings extends WorkerSettings {
 
 export interface SavedSlipRecord {
   id: string;
+  sessionId?: string;
   slip: Slip;
   built?: BuiltOutput;
   reminder?: Reminder;
@@ -29,6 +30,7 @@ export interface SavedSlipRecord {
   audioId?: string;
   transcript?: string;
   sync?: 'local_only' | 'queued' | 'synced';
+  createdAt?: string;
   savedAt: string;
 }
 

@@ -191,6 +191,7 @@ export default function SlipDetailPage() {
       void logMetricEvent(db, {
         type: 'keyboard_edit',
         ts: now,
+        ...(record.sessionId ? { sessionId: record.sessionId } : {}),
         slipId: record.id,
         data: { source: 'slip_detail', field: pendingQuestion.type },
       });
@@ -229,6 +230,7 @@ export default function SlipDetailPage() {
     void logMetricEvent(db, {
       type: 'fix_applied',
       ts: now,
+      ...(record.sessionId ? { sessionId: record.sessionId } : {}),
       slipId: record.id,
       data: {
         intent: intent.intent,
@@ -285,7 +287,9 @@ export default function SlipDetailPage() {
       ...(nextReminder ? { reminder: nextReminder } : {}),
     };
 
-    const createdMs = Date.parse(record.slip.createdAt || record.savedAt);
+    const createdMs = Date.parse(
+      record.createdAt || record.slip.createdAt || record.savedAt,
+    );
     const nowMs = Date.parse(now);
     const durationMs =
       Number.isFinite(createdMs) && Number.isFinite(nowMs) && nowMs >= createdMs
@@ -297,6 +301,7 @@ export default function SlipDetailPage() {
       slip: lockedSlip,
       built: nextBuilt,
       reminder: nextReminder,
+      ...(record.sessionId ? { sessionId: record.sessionId } : {}),
       durationMs,
       keyboardEdits,
       now,

@@ -19,6 +19,7 @@ import {
 
 export interface JobRecord {
   id: string;
+  sessionId?: string;
   slipNo?: string;
   status: Slip['status'];
   sync: Slip['sync'];
@@ -59,6 +60,7 @@ export interface OutboxPayload {
 export interface OutboxItem {
   id?: number;
   jobId: string;
+  sessionId?: string;
   op: 'process';
   payload: OutboxPayload;
   status: 'pending' | 'processing' | 'failed';
@@ -476,6 +478,7 @@ export async function saveDraftBeforeNetworkToDb(
   db: DbAdapter,
   input: {
     jobId?: string;
+    sessionId?: string;
     transcript: string;
     provider: string;
     lang?: string;
@@ -502,8 +505,10 @@ export async function saveDraftBeforeNetworkToDb(
   }
 
   const existing = await db.jobs.get(jobId);
+  const sessionId = input.sessionId ?? existing?.sessionId;
   const record: JobRecord = {
     id: jobId,
+    ...(sessionId ? { sessionId } : {}),
     status: 'draft',
     sync: existing?.sync === 'queued' ? 'queued' : 'local_only',
     trade: input.trade ?? existing?.trade ?? 'ac',
@@ -540,6 +545,7 @@ export async function saveSentJobToDb(
   const ts = payload.now ?? payload.slip.lockedAt ?? payload.slip.updatedAt ?? nowIST();
   const jobId = payload.jobId ?? payload.slip.id;
   const existing = await db.jobs.get(jobId);
+  const sessionId = payload.sessionId ?? existing?.sessionId;
   const audioId = payload.slip.audioId ?? existing?.audioId;
   const normalizedSlip: Slip = {
     ...payload.slip,
@@ -556,6 +562,7 @@ export async function saveSentJobToDb(
 
   const jobRecord: JobRecord = {
     id: jobId,
+    ...(sessionId ? { sessionId } : {}),
     ...(normalizedSlip.slipNo ? { slipNo: normalizedSlip.slipNo } : {}),
     status: 'sent',
     sync: 'synced',
@@ -587,10 +594,10 @@ export async function saveSentJobToDb(
     await db.reminders.delete(jobId);
   }
 
-  await db.events.add({
+  await logMetricEventToDb(db, {
     type: 'slip_sent',
     ts,
-    ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+    ...(sessionId ? { sessionId } : {}),
     slipId: jobId,
     data: {
       total: normalizedSlip.total,
@@ -644,6 +651,7 @@ export function jobRecordToSavedSlip(job: JobRecord): SavedSlipRecord {
 
   return {
     id: job.id,
+    ...(job.sessionId ? { sessionId: job.sessionId } : {}),
     slip,
     ...(job.built ? { built: job.built } : {}),
     ...(job.reminder ? { reminder: job.reminder } : {}),
@@ -651,6 +659,7 @@ export function jobRecordToSavedSlip(job: JobRecord): SavedSlipRecord {
     ...(job.audioId ? { audioId: job.audioId } : {}),
     transcript: job.transcript,
     sync: job.sync,
+    createdAt: job.createdAt,
     savedAt: job.lockedAt ?? job.updatedAt ?? job.createdAt,
   };
 }
@@ -823,11 +832,63 @@ export async function saveSettingsInDb(
   return sanitized;
 }
 
+const BLOCKED_TELEMETRY_PII_KEYS = new Set([
+  'customer',
+  'customername',
+  'customerphone',
+  'phone',
+  'phonenumber',
+  'mobile',
+  'mobilenumber',
+  'tel',
+  'telephone',
+  'transcript',
+  'rawtranscript',
+  'cleantranscript',
+  'workerphone',
+  'workername',
+]);
+
+const TELEMETRY_PHONE_REGEX = /(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}|\b\d{10,12}\b/g;
+
+function sanitizeTelemetryValue(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.replace(TELEMETRY_PHONE_REGEX, '[redacted]');
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeTelemetryValue(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    return sanitizeTelemetryData(value as Record<string, unknown>);
+  }
+  return value;
+}
+
+export function sanitizeTelemetryData(
+  data?: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!data) return {};
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (BLOCKED_TELEMETRY_PII_KEYS.has(key.toLowerCase())) {
+      continue;
+    }
+    if (value === undefined) continue;
+    clean[key] = sanitizeTelemetryValue(value);
+  }
+  return clean;
+}
+
 export async function logMetricEventToDb(
   db: DbAdapter,
   event: Omit<MetricEventRecord, 'id'>,
 ): Promise<number> {
-  return db.events.add(event);
+  const { data, ...rest } = event;
+  const sanitized = data ? sanitizeTelemetryData(data) : undefined;
+  return db.events.add({
+    ...rest,
+    ...(sanitized && Object.keys(sanitized).length > 0 ? { data: sanitized } : {}),
+  });
 }
 
 export async function clearAllDbData(db: DbAdapter): Promise<void> {

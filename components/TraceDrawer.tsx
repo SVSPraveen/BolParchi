@@ -79,7 +79,7 @@ export function TraceDrawer({ open, trace, onClose }: TraceDrawerProps) {
                 <p className="mt-1 break-words text-sm text-[#14329E]">
                   {entry.inputSummary}
                 </p>
-                <p className="break-words text-sm font-bold text-[#0B7A4B]">
+                <p className="break-words text-sm font-bold text-[#075735]">
                   {entry.outputSummary}
                 </p>
               </li>

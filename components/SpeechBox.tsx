@@ -62,8 +62,12 @@ export function SpeechBox({
         rows={3}
         defaultValue={value}
         onKeyDown={(e) => {
+          const isDeleteOnEmpty =
+            (e.key === 'Backspace' || e.key === 'Delete') &&
+            e.currentTarget.value.length === 0;
           if (
             onKeyboardEdit &&
+            !isDeleteOnEmpty &&
             !e.nativeEvent?.isComposing &&
             !e.ctrlKey &&
             !e.metaKey &&

@@ -7,6 +7,8 @@ import { runPipeline } from '@/lib/core/pipeline';
 import { enqueueOutboxItem } from '@/lib/db/outbox';
 import {
   createMemoryDbAdapter,
+  getJobAsSlipByIdFromDb,
+  logMetricEventToDb,
   saveDraftBeforeNetworkToDb,
   saveSentJobToDb,
 } from '@/lib/db/schema';
@@ -496,8 +498,144 @@ describe('M7 Telemetry Events, PII Sanitization, Impact Metrics, and Demo Toggle
       expect(metrics.startedSessions).toBe(4);
       expect(metrics.qualifyingSentCount).toBe(2);
       expect(metrics.sentWithin2MinZeroKeyboardPct).toBe(50);
+      // Only Session 1 & Session 2 initial s01-check record endToCheckMs (s07-fixed & post-question checks excluded)
+      expect(metrics.checkLatencySampleCount).toBe(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('hardens PII sanitization in logMetricEventToDb, offline->sync->detail session correlation, invalid ts, and tracker resets', async () => {
+    const db = createMemoryDbAdapter();
+
+    // 1) Direct logMetricEventToDb sanitizes PII even without logMetricEvent wrapper
+    await logMetricEventToDb(db, {
+      type: 'synced',
+      ts: FIXED_NOW,
+      slipId: 'job-direct-1',
+      data: {
+        customerName: 'Verma ji',
+        nested: { customerPhone: '9876543210', info: 'Call +91 9876543210' },
+        total: 1200,
+      },
+    });
+    const directRow = (await db.events.list())[0]!;
+    expect(JSON.stringify(directRow)).not.toContain('Verma ji');
+    expect(JSON.stringify(directRow)).not.toContain('9876543210');
+    expect(directRow.data?.total).toBe(1200);
+
+    // 2) Offline -> Outbox -> Sync -> Slip Detail keeps sessionId & does NOT double-count startedSessions
+    const corrDb = createMemoryDbAdapter();
+    const g01 = await runPipeline(
+      { transcript: goldenCases.cases[0]!.transcript!, provider: 'demo', trade: 'ac' },
+      { now: FIXED_NOW, mode: 'rules', settings: SETTINGS },
+    );
+    await logMetricEvent(corrDb, {
+      type: 'capture_started',
+      ts: FIXED_NOW,
+      sessionId: 'sess-off-1',
+      slipId: 'job-off-1',
+      data: { provider: 'webspeech', trade: 'ac' },
+    });
+    await saveDraftBeforeNetworkToDb(corrDb, {
+      jobId: 'job-off-1',
+      sessionId: 'sess-off-1',
+      transcript: goldenCases.cases[0]!.transcript!,
+      provider: 'webspeech',
+      trade: 'ac',
+      now: FIXED_NOW,
+    });
+    await enqueueOutboxItem(corrDb, {
+      jobId: 'job-off-1',
+      sessionId: 'sess-off-1',
+      op: 'process',
+      payload: {
+        transcript: goldenCases.cases[0]!.transcript!,
+        provider: 'webspeech',
+        trade: 'ac',
+      },
+      now: FIXED_NOW,
+    });
+    await syncOutbox({
+      db: corrDb,
+      isOnline: () => true,
+      now: () => FIXED_NOW,
+      processTranscript: async () => g01,
+    });
+    const savedRec = await getJobAsSlipByIdFromDb(corrDb, 'job-off-1');
+    expect(savedRec?.sessionId).toBe('sess-off-1');
+    expect(savedRec?.createdAt).toBe(FIXED_NOW);
+
+    // Even if slip_sent omits sessionId (only slipId), slipId->sessionId mapping avoids double-counting
+    await saveSentJobToDb(corrDb, {
+      jobId: 'job-off-1',
+      slip: { ...g01.slip!, id: 'job-off-1' },
+      built: g01.built,
+      durationMs: 45_000,
+      keyboardEdits: 0,
+      now: FIXED_NOW,
+    });
+    const corrEvents = await corrDb.events.list();
+    expect(corrEvents.find((e) => e.type === 'synced')?.sessionId).toBe('sess-off-1');
+    const corrMetrics = computeImpactMetrics(corrEvents, { now: FIXED_NOW });
+    expect(corrMetrics.startedSessions).toBe(1);
+    expect(corrMetrics.qualifyingSentCount).toBe(1);
+    expect(corrMetrics.sentWithin2MinZeroKeyboardPct).toBe(100);
+
+    // 3) Invalid timestamp in slip_sent does not corrupt jobsPerWeek to 0
+    const badTsMetrics = computeImpactMetrics(
+      [
+        { type: 'slip_sent', ts: 'not-a-date', slipId: 'bad-1', data: { durationMs: 10_000 } },
+        { type: 'slip_sent', ts: FIXED_NOW, slipId: 'good-1', data: { durationMs: 10_000 } },
+      ],
+      { now: FIXED_NOW },
+    );
+    expect(badTsMetrics.jobsPerWeek).toBe(2);
+
+    // 4) Tracker resets pendingKeyboardEdit on non-flow capture & resets lastInputSource after chip fix
+    const tracker = createSessionTelemetryTracker((p = 'id') => `${p}-1`);
+    tracker.recordKeyboardEdit('idle');
+    const wsStart = tracker.onTransition(
+      { ...createVoiceSessionDriver().getState(), status: 'idle', provider: 'webspeech' },
+      { ...createVoiceSessionDriver().getState(), status: 'listening', provider: 'webspeech' },
+      1000,
+      'job-ws-1',
+    );
+    expect(wsStart.some((e) => e.type === 'keyboard_edit')).toBe(false);
+    expect(tracker.getSnapshot()?.keyboardEdits).toBe(0);
+
+    // Chip fix -> resets lastInputSource back to 'voice' for subsequent voice fix
+    tracker.setInputSource('chip');
+    const baseState = createVoiceSessionDriver().getState();
+    const chipFixEvents = tracker.onTransition(
+      { ...baseState, status: 'fixing' },
+      {
+        ...baseState,
+        status: 'confirming',
+        ttsSpeakId: 's07-fixed',
+        lastIntent: { intent: 'answer', raw: '450', cleaned: '450', amount: 450 },
+      },
+      2000,
+      'job-ws-1',
+    );
+    expect(chipFixEvents.find((e) => e.type === 'fix_applied')?.data?.source).toBe('chip');
+    const voiceFixEvents = tracker.onTransition(
+      { ...baseState, status: 'fixing' },
+      {
+        ...baseState,
+        status: 'confirming',
+        ttsSpeakId: 's07-fixed-2',
+        lastIntent: {
+          intent: 'fix.set_amount',
+          raw: 'Service 600 karo',
+          cleaned: 'service 600 karo',
+          itemName: 'Service',
+          amount: 600,
+        },
+      },
+      3000,
+      'job-ws-1',
+    );
+    expect(voiceFixEvents.find((e) => e.type === 'fix_applied')?.data?.source).toBe('voice');
   });
 });
