@@ -1,0 +1,105 @@
+'use client';
+
+import Link from 'next/link';
+import { formatDueDayForSpeech, nowIST } from '@/lib/core/dates';
+import { formatINR } from '@/lib/core/numbers';
+import { STRINGS } from '@/lib/i18n/strings';
+import type { SavedSlipRecord } from '@/lib/store/local-store';
+
+export interface SlipListProps {
+  slips: SavedSlipRecord[];
+  onReadSlip: (record: SavedSlipRecord) => void;
+  now?: string;
+}
+
+export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
+  const refNow = now ?? nowIST();
+
+  if (slips.length === 0) {
+    return (
+      <section className="parchi-card p-4">
+        <p className="text-[18px] font-extrabold text-[#14329E]">
+          {STRINGS.empty.home}
+        </p>
+        <div className="parchi-divider my-3" />
+        <p className="text-sm font-bold text-[#B3121F]">
+          {STRINGS.home.emptySampleTry}
+        </p>
+        <p className="font-hand mt-1 text-[18px] leading-snug text-[#14329E]">
+          {STRINGS.home.heroSampleTranscript}
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="flex flex-col gap-2.5">
+      <h2 className="text-sm font-bold text-[#14329E]">
+        {STRINGS.home.recentHeading}
+      </h2>
+
+      <ul className="flex flex-col gap-2.5">
+        {slips.map((rec) => {
+          const customer = rec.slip.customer.name || STRINGS.spoken.defaultCustomer;
+          const placeParts = [rec.slip.place, rec.slip.vehicle].filter(Boolean);
+          const subtitle =
+            placeParts.length > 0
+              ? `${customer} · ${placeParts.join(' · ')}`
+              : customer;
+          const pendingAmt = rec.slip.pending?.amount ?? null;
+          const dueLabel = rec.slip.pending?.dueDate
+            ? formatDueDayForSpeech(rec.slip.pending.dueDate, refNow)
+            : '';
+
+          return (
+            <li
+              key={rec.id}
+              className="parchi-card flex min-h-[72px] items-stretch justify-between gap-2 pl-3 pr-1 py-1"
+            >
+              <Link
+                href={`/slip/${encodeURIComponent(rec.id)}`}
+                aria-label={STRINGS.home.openSlipAria.replace('{name}', customer)}
+                className="flex min-h-[56px] min-w-0 flex-1 flex-col justify-center py-1.5"
+              >
+                <p className="font-hand truncate text-[20px] font-bold leading-tight text-[#14329E]">
+                  {subtitle}
+                </p>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
+                  <span className="font-hand tabular-nums text-[22px] font-bold leading-none text-[#14329E]">
+                    {rec.slip.total !== null
+                      ? `₹${formatINR(rec.slip.total)}`
+                      : STRINGS.slip.unknownAmount}
+                  </span>
+                  {pendingAmt !== null && pendingAmt > 0 ? (
+                    <span className="tabular-nums text-sm font-extrabold text-[#B3121F]">
+                      {`${STRINGS.slip.pendingLabel.replace(
+                        '{amount}',
+                        formatINR(pendingAmt),
+                      )}${dueLabel ? ` · ${dueLabel}` : ''}`}
+                    </span>
+                  ) : pendingAmt === 0 ? (
+                    <span className="text-sm font-bold text-[#0B7A4B]">
+                      {STRINGS.slip.paidFullLabel.replace(
+                        '{amount}',
+                        formatINR(rec.slip.total ?? 0),
+                      )}
+                    </span>
+                  ) : null}
+                </div>
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => onReadSlip(rec)}
+                aria-label={STRINGS.home.readSlipAria.replace('{name}', customer)}
+                className="flex min-h-[56px] min-w-[56px] shrink-0 items-center justify-center text-[22px] text-[#14329E] active:opacity-70"
+              >
+                🔊
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

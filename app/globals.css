@@ -35,9 +35,71 @@
 .parchi-card {
   background-color: var(--color-paper-yellow);
   border-left: 8px solid var(--color-stamp-red);
+  border-radius: 0;
   box-shadow: 0 2px 0 rgba(20, 50, 158, 0.14);
 }
 
 .parchi-divider {
   border-top: 2px dashed var(--color-perforation);
+}
+
+@keyframes parchiPenReveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.35;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes parchiRedUnderline {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes parchiFoldToList {
+  0% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-28px) scale(0.94);
+    opacity: 0.72;
+  }
+}
+
+.parchi-row-reveal {
+  animation: parchiPenReveal 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.parchi-row-hidden {
+  clip-path: inset(0 100% 0 0);
+  opacity: 0.15;
+}
+
+.parchi-total-underline {
+  transform-origin: left center;
+  animation: parchiRedUnderline 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.parchi-fold-sent {
+  animation: parchiFoldToList 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parchi-row-reveal,
+  .parchi-row-hidden,
+  .parchi-total-underline,
+  .parchi-fold-sent {
+    animation: none !important;
+    clip-path: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
