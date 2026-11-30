@@ -309,29 +309,35 @@ export function useVoiceSession(): VoiceSessionViewModel {
       },
       saveOfflineDraft: (payload) => {
         const current = driver.getState();
+        const hadActiveJob = activeJobIdRef.current !== null;
         const jobId = activeJobIdRef.current ?? createJobId('job');
         activeJobIdRef.current = jobId;
 
-        store.saveDraft({
-          transcript: payload.transcript,
-          provider: payload.provider,
-          audioBlobId: payload.audioBlobId,
-          offline: true,
-        });
+        if (!hadActiveJob) {
+          store.saveDraft({
+            transcript: payload.transcript,
+            provider: payload.provider,
+            audioBlobId: payload.audioBlobId,
+            offline: true,
+          });
+        }
 
         const work = (async () => {
           await draftSaveChainRef.current.catch(() => undefined);
-          const ensured = await saveDraftBeforeNetworkToDb(db, {
-            jobId,
-            transcript: payload.transcript,
-            provider: payload.provider,
-            lang: current.lang,
-            trade: current.trade,
-            confidence: current.capturedConfidence,
-            audioBlobId: payload.audioBlobId,
-            audioBlob: payload.audioBlob,
-            mimeType: payload.mimeType,
-          });
+          const existingJob = await db.jobs.get(jobId);
+          const ensured = existingJob
+            ? { jobId: existingJob.id, audioId: existingJob.audioId ?? payload.audioBlobId }
+            : await saveDraftBeforeNetworkToDb(db, {
+                jobId,
+                transcript: payload.transcript,
+                provider: payload.provider,
+                lang: current.lang,
+                trade: current.trade,
+                confidence: current.capturedConfidence,
+                audioBlobId: payload.audioBlobId,
+                audioBlob: payload.audioBlob,
+                mimeType: payload.mimeType,
+              });
           await enqueueOutboxItem(db, {
             jobId: ensured.jobId,
             op: 'process',
@@ -364,7 +370,11 @@ export function useVoiceSession(): VoiceSessionViewModel {
           await draftSaveChainRef.current.catch(() => undefined);
           const dbSlipNo = await allocateNextSlipNoInDb(db);
           store.allocateNextSlipNo();
-          const finalSlipNo = payload.slip.slipNo || dbSlipNo;
+          const hasRealSlipNo = Boolean(
+            payload.slip.slipNo &&
+              payload.slip.slipNo !== STRINGS.whatsapp.draftSlipNo,
+          );
+          const finalSlipNo = hasRealSlipNo ? payload.slip.slipNo! : dbSlipNo;
           const savedSlip = {
             ...payload.slip,
             id: jobId,
@@ -419,8 +429,10 @@ export function useVoiceSession(): VoiceSessionViewModel {
       settingsRef.current = fresh;
       setSettings(fresh);
       driver.dispatch({ type: 'SET_SETTINGS', settings: fresh });
-      driver.dispatch({ type: 'SET_TRADE', trade: fresh.defaultTrade });
-      driver.dispatch({ type: 'SET_PROVIDER', provider: fresh.inputMode });
+      if (driver.getState().status === 'idle') {
+        driver.dispatch({ type: 'SET_TRADE', trade: fresh.defaultTrade });
+        driver.dispatch({ type: 'SET_PROVIDER', provider: fresh.inputMode });
+      }
       await refreshStore();
     };
 

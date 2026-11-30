@@ -4,9 +4,13 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { nowIST } from '@/lib/core/dates';
+import { parseIntent } from '@/lib/core/intents';
+import { applySlipPatch } from '@/lib/core/patch';
+import { verifySlip } from '@/lib/core/stage3-verify';
 import {
   buildReceiptCard,
   buildReminder,
+  buildStage4Output,
   buildWhatsAppMessage,
 } from '@/lib/core/stage4-build';
 import {
@@ -24,6 +28,9 @@ import {
   type AppSettings,
   type SavedSlipRecord,
 } from '@/lib/store/local-store';
+import { createTtsController } from '@/lib/voice/tts';
+import { AmberQuestion } from '@/components/AmberQuestion';
+import { AnswerChips } from '@/components/AnswerChips';
 import { ReceiptCard } from '@/components/ReceiptCard';
 import { Toast } from '@/components/Toast';
 
@@ -50,8 +57,11 @@ export default function SlipDetailPage() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [playingAudio, setPlayingAudio] = useState(false);
+  const [whatsappPopupBlocked, setWhatsappPopupBlocked] = useState(false);
+  const [answerDraft, setAnswerDraft] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
+  const ttsRef = useRef<ReturnType<typeof createTtsController> | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -93,6 +103,8 @@ export default function SlipDetailPage() {
     return () => {
       active = false;
       audioRef.current?.pause();
+      ttsRef.current?.dispose();
+      ttsRef.current = null;
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);
         objectUrlRef.current = null;
@@ -106,6 +118,14 @@ export default function SlipDetailPage() {
       record.built?.card ?? buildReceiptCard(record.slip, nowIST(), settings)
     );
   }, [record, settings]);
+
+  const pendingQuestion = useMemo(() => {
+    if (!record || record.slip.status === 'sent') return undefined;
+    if (record.slip.status === 'needs_input' || (card && !card.canConfirm)) {
+      return verifySlip({ existingSlip: record.slip, now: nowIST() }).question;
+    }
+    return undefined;
+  }, [card, record]);
 
   const waPayload = useMemo(() => {
     if (!record) return null;
@@ -146,11 +166,81 @@ export default function SlipDetailPage() {
     setPlayingAudio(true);
   };
 
-  const handleConfirmAndSend = async () => {
-    if (!record || record.slip.status === 'sent') return;
+  const replayPendingQuestion = () => {
+    if (!pendingQuestion) return;
+    if (!ttsRef.current) {
+      ttsRef.current = createTtsController({ defaultRate: settings.voiceSpeed });
+    }
+    void ttsRef.current.speakLines(
+      `detail-q-${pendingQuestion.id}`,
+      { display: pendingQuestion.display, tts: pendingQuestion.tts },
+      { rate: settings.voiceSpeed },
+    );
+  };
+
+  const handleAnswerQuestion = async (chipText: string) => {
+    if (!record || !pendingQuestion) return;
     const now = nowIST();
-    const slipNo = record.slip.slipNo || (await allocateNextSlipNoInDb(db, now));
-    store.allocateNextSlipNo(now);
+    const intent = parseIntent(chipText, record.slip, pendingQuestion);
+    if (intent.intent === 'unknown') return;
+    const patched = applySlipPatch(record.slip, intent, now);
+    const verified = verifySlip({ existingSlip: patched.slip, now });
+    const nextStatus = verified.question ? ('needs_input' as const) : ('confirmed' as const);
+    const nextSlip = {
+      ...verified.slip,
+      id: record.id,
+      status: nextStatus,
+      sync: 'synced' as const,
+      updatedAt: now,
+    };
+    const nextBuilt = verified.question
+      ? undefined
+      : buildStage4Output(nextSlip, now, { settings });
+    const nextReminder = nextBuilt?.reminder
+      ? { ...nextBuilt.reminder, slipId: record.id }
+      : undefined;
+    const normalizedBuilt = nextBuilt
+      ? { ...nextBuilt, ...(nextReminder ? { reminder: nextReminder } : {}) }
+      : undefined;
+
+    await db.jobs.update(record.id, {
+      status: nextStatus,
+      sync: 'synced',
+      slip: nextSlip,
+      built: normalizedBuilt,
+      reminder: nextReminder,
+      updatedAt: now,
+    });
+
+    setRecord({
+      ...record,
+      slip: nextSlip,
+      built: normalizedBuilt,
+      reminder: nextReminder,
+      sync: 'synced',
+      savedAt: now,
+    });
+    setAnswerDraft('');
+  };
+
+  const handleConfirmAndSend = async () => {
+    if (
+      !record ||
+      record.slip.status === 'sent' ||
+      record.slip.status === 'needs_input' ||
+      !card?.canConfirm
+    ) {
+      return;
+    }
+    const now = nowIST();
+    const hasAllocatedSlipNo = Boolean(
+      record.slip.slipNo && record.slip.slipNo !== STRINGS.whatsapp.draftSlipNo,
+    );
+    let slipNo = record.slip.slipNo;
+    if (!hasAllocatedSlipNo) {
+      slipNo = await allocateNextSlipNoInDb(db, now);
+      store.allocateNextSlipNo(now);
+    }
     const lockedSlip = {
       ...record.slip,
       slipNo,
@@ -161,7 +251,7 @@ export default function SlipDetailPage() {
     };
     const nextWa = buildWhatsAppMessage(lockedSlip, now, settings);
     const nextCard = buildReceiptCard(lockedSlip, now, settings);
-    const nextReminder = record.reminder ?? buildReminder(lockedSlip, settings);
+    const nextReminder = buildReminder(lockedSlip, settings);
     const nextBuilt = {
       card: nextCard,
       spoken: record.built?.spoken ?? { display: '', tts: '' },
@@ -192,7 +282,8 @@ export default function SlipDetailPage() {
       savedAt: now,
     });
     if (typeof window !== 'undefined') {
-      window.open(nextWa.whatsappLink, '_blank', 'noopener,noreferrer');
+      const opened = window.open(nextWa.whatsappLink, '_blank', 'noopener,noreferrer');
+      setWhatsappPopupBlocked(opened === null);
     }
     setToast(STRINGS.sent.toast);
     setTimeout(() => setToast(null), 2500);
@@ -253,11 +344,57 @@ export default function SlipDetailPage() {
         </>
       ) : (
         <>
+          {pendingQuestion ? (
+            <AmberQuestion
+              question={pendingQuestion}
+              onReplay={replayPendingQuestion}
+            />
+          ) : null}
+
           <ReceiptCard
             card={card}
             slip={record.slip}
+            highlightItemId={pendingQuestion?.itemId}
             revealAllImmediately={true}
           />
+
+          {pendingQuestion ? (
+            <div className="flex flex-col gap-2">
+              <AnswerChips
+                chips={pendingQuestion.chips}
+                onSelect={(chipText) => void handleAnswerQuestion(chipText)}
+                showSkip={false}
+              />
+              {pendingQuestion.chips.length === 0 ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (answerDraft.trim()) {
+                      void handleAnswerQuestion(answerDraft.trim());
+                    }
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    data-testid="detail-answer-input"
+                    value={answerDraft}
+                    onChange={(e) => setAnswerDraft(e.target.value)}
+                    placeholder={STRINGS.ask.enterAnswerPlaceholder}
+                    className="tabular-nums min-h-[56px] flex-1 rounded-xl border-2 border-[#14329E] bg-white px-3 text-base font-bold text-[#14329E]"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="detail-answer-submit"
+                    className="flex min-h-[56px] items-center justify-center rounded-xl bg-[#14329E] px-5 text-base font-extrabold text-white"
+                  >
+                    {STRINGS.ask.applyAnswerBtn}
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
 
           <section className="rounded-xl border-2 border-[#14329E] bg-white p-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -277,6 +414,35 @@ export default function SlipDetailPage() {
             </pre>
           </section>
 
+          {whatsappPopupBlocked ? (
+            <div
+              data-testid="detail-whatsapp-popup-fallback"
+              className="flex flex-col gap-2.5 rounded-xl border-2 border-[#7A4100] bg-[#FFC53D] p-3.5 text-[#7A4100]"
+            >
+              <p className="text-base font-extrabold">
+                {STRINGS.voice.whatsappPopupBlocked}
+              </p>
+              <div className="flex gap-2">
+                <a
+                  href={waPayload.whatsappLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setWhatsappPopupBlocked(false)}
+                  className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl bg-[#0B7A4B] px-4 text-[18px] font-bold text-white"
+                >
+                  {STRINGS.voice.whatsappOpenAction}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#7A4100] bg-white px-4 text-base font-bold text-[#7A4100]"
+                >
+                  {STRINGS.voice.whatsappCopyAction}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="mt-auto flex flex-col gap-2.5 pt-3">
             {record.slip.status === 'sent' ? (
               <a
@@ -291,8 +457,9 @@ export default function SlipDetailPage() {
               <button
                 type="button"
                 data-testid="confirm-send-detail-btn"
+                disabled={!card.canConfirm || record.slip.status === 'needs_input'}
                 onClick={() => void handleConfirmAndSend()}
-                className="flex min-h-[64px] w-full items-center justify-center rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm"
+                className="flex min-h-[64px] w-full items-center justify-center rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm disabled:opacity-50"
               >
                 {STRINGS.slip.send}
               </button>

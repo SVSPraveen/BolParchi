@@ -189,4 +189,55 @@ describe('M6 Session Driver Draft-Before-Network & UI Components', () => {
     expect(html).toContain(STRINGS.home.slipReadyBadge);
     expect(html).toContain(STRINGS.home.audioSavedBadge);
   });
+
+  it('renders SlipList with Check karo (not Slip ready) for needs_input and Draft for online unqueued drafts', async () => {
+    const g03 = await runPipeline(
+      {
+        transcript: goldenCases.cases[2]!.transcript!,
+        provider: 'demo',
+        trade: 'electrician',
+      },
+      { now: FIXED_NOW, mode: 'rules', settings: SETTINGS },
+    );
+
+    const html = renderToStaticMarkup(
+      <SlipList
+        slips={[
+          {
+            id: 'job-needs-input',
+            slip: {
+              ...g03.slip!,
+              id: 'job-needs-input',
+              status: 'needs_input',
+              sync: 'synced',
+            },
+            sync: 'synced',
+            savedAt: FIXED_NOW,
+          },
+          {
+            id: 'job-online-draft',
+            slip: {
+              ...g03.slip!,
+              id: 'job-online-draft',
+              status: 'draft',
+              items: [],
+              total: null,
+              pending: null,
+              sync: 'local_only',
+            },
+            transcript: 'cancelled online draft',
+            sync: 'local_only',
+            savedAt: FIXED_NOW,
+          },
+        ]}
+        onReadSlip={vi.fn()}
+        now={FIXED_NOW}
+      />,
+    );
+
+    expect(html).toContain(STRINGS.slip.amberHint);
+    expect(html).toContain(STRINGS.slip.draftBadge);
+    expect(html).not.toContain(STRINGS.home.slipReadyBadge);
+    expect(html).not.toContain(STRINGS.home.offlineDraftBadge);
+  });
 });

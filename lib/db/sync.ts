@@ -58,13 +58,18 @@ function defaultIsOnline(): boolean {
 
 export function formatSlipReadyToast(synced: SyncedSlipInfo[]): string | null {
   if (synced.length === 0) return null;
-  const firstCustomer = synced[0]!.customerName || STRINGS.spoken.defaultCustomer;
-  if (synced.length === 1) {
+  const readySlips = synced.filter((s) => s.slip.status === 'confirmed');
+  if (readySlips.length === 0) {
+    const firstCustomer = synced[0]!.customerName || STRINGS.spoken.defaultCustomer;
+    return STRINGS.offline.slipNeedsCheckToast.replace('{customer}', firstCustomer);
+  }
+  const firstCustomer = readySlips[0]!.customerName || STRINGS.spoken.defaultCustomer;
+  if (readySlips.length === 1) {
     return STRINGS.offline.slipReadyToast.replace('{customer}', firstCustomer);
   }
   return STRINGS.offline.slipReadyMultiToast
     .replace('{customer}', firstCustomer)
-    .replace('{more}', String(synced.length - 1));
+    .replace('{more}', String(readySlips.length - 1));
 }
 
 async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
@@ -85,138 +90,162 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
   }
 
   await recoverStuckOutboxItems(db, getNow());
-  const queue = await listPendingOutboxItems(db);
-  if (queue.length === 0) {
-    return { processed: 0, synced: [], failed: 0, skippedOffline: false };
-  }
-
   const fallbackSettings = await getSettingsFromDb(db);
   const synced: SyncedSlipInfo[] = [];
+  const attemptedThisRun = new Set<number>();
   let processed = 0;
   let failed = 0;
   let skippedOffline = false;
 
-  for (const item of queue) {
+  while (true) {
     if (!isOnline()) {
       skippedOffline = true;
       break;
     }
-    if (item.id === undefined) continue;
 
-    const tsStart = getNow();
-    await markOutboxItemProcessing(db, item.id, tsStart);
-    processed += 1;
-
-    const transcript = item.payload.transcript.trim();
-    if (!transcript) {
-      // Audio-only offline draft (server audio transcription is M9 stretch)
-      await db.jobs.update(item.jobId, {
-        status: 'draft',
-        sync: 'local_only',
-        updatedAt: tsStart,
-      });
-      await removeOutboxItem(db, item.id);
-      continue;
+    const queue = (await listPendingOutboxItems(db)).filter(
+      (item) => item.id !== undefined && !attemptedThisRun.has(item.id),
+    );
+    if (queue.length === 0) {
+      break;
     }
 
-    try {
-      const result = await processFn(
-        {
-          transcript,
-          provider: item.payload.provider,
-          ...(item.payload.confidence !== undefined
-            ? { confidence: item.payload.confidence }
-            : {}),
-          ...(item.payload.lang ? { lang: item.payload.lang } : {}),
-          ...(item.payload.trade ? { trade: item.payload.trade } : {}),
-          ...(item.payload.audioId ? { audioId: item.payload.audioId } : {}),
-        },
-        {
-          now: getNow(),
-          settings: item.payload.settings ?? fallbackSettings,
-        },
-      );
-
+    for (const item of queue) {
       if (!isOnline()) {
-        await markOutboxItemRetryPending(db, item.id, 'offline_mid_sync', getNow());
         skippedOffline = true;
         break;
       }
+      if (item.id === undefined) continue;
+      attemptedThisRun.add(item.id);
 
-      const tsDone = getNow();
-      if (result.slip) {
-        const nextStatus: Slip['status'] =
-          result.exit === 'ask' ? 'needs_input' : 'confirmed';
-        const updatedSlip: Slip = {
-          ...result.slip,
-          id: item.jobId,
-          status: nextStatus,
-          sync: 'synced',
-          ...(item.payload.audioId ? { audioId: item.payload.audioId } : {}),
-        };
-        const customerName =
-          updatedSlip.customer.name || STRINGS.spoken.defaultCustomer;
+      const tsStart = getNow();
+      await markOutboxItemProcessing(db, item.id, tsStart);
+      processed += 1;
 
-        await db.jobs.update(item.jobId, {
-          status: nextStatus,
-          sync: 'synced',
-          slip: updatedSlip,
-          ...(result.built ? { built: result.built } : {}),
-          ...(result.built?.reminder ? { reminder: result.built.reminder } : {}),
-          updatedAt: tsDone,
-          lastError: undefined,
-        });
-
-        await logMetricEventToDb(db, {
-          type: 'synced',
-          ts: tsDone,
-          slipId: item.jobId,
-          data: {
-            customerName,
-            total: updatedSlip.total,
-            exit: result.exit,
-          },
-        });
-
-        const info: SyncedSlipInfo = {
-          jobId: item.jobId,
-          customerName,
-          slip: updatedSlip,
-          ...(result.built ? { built: result.built } : {}),
-        };
-        synced.push(info);
-        options.onItemSynced?.(info);
-      } else {
+      const transcript = item.payload.transcript.trim();
+      if (!transcript) {
+        // Audio-only offline draft (server audio transcription is M9 stretch)
         await db.jobs.update(item.jobId, {
           status: 'draft',
-          sync: 'synced',
-          updatedAt: tsDone,
-          lastError: result.spoken.display,
-        });
-      }
-
-      await removeOutboxItem(db, item.id);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const tsErr = getNow();
-      if (!isOnline()) {
-        await markOutboxItemRetryPending(db, item.id, msg, tsErr);
-        skippedOffline = true;
-        break;
-      }
-
-      const currentAttempts = item.attempts + 1;
-      if (currentAttempts >= maxRetries) {
-        failed += 1;
-        await markOutboxItemFailed(db, item.id, msg, tsErr);
-        await db.jobs.update(item.jobId, {
           sync: 'local_only',
-          lastError: msg,
-          updatedAt: tsErr,
+          updatedAt: tsStart,
         });
-      } else {
-        await markOutboxItemRetryPending(db, item.id, msg, tsErr);
+        await removeOutboxItem(db, item.id);
+        continue;
       }
+
+      try {
+        const result = await processFn(
+          {
+            transcript,
+            provider: item.payload.provider,
+            ...(item.payload.confidence !== undefined
+              ? { confidence: item.payload.confidence }
+              : {}),
+            ...(item.payload.lang ? { lang: item.payload.lang } : {}),
+            ...(item.payload.trade ? { trade: item.payload.trade } : {}),
+            ...(item.payload.audioId ? { audioId: item.payload.audioId } : {}),
+          },
+          {
+            now: getNow(),
+            settings: item.payload.settings ?? fallbackSettings,
+          },
+        );
+
+        if (!isOnline()) {
+          await markOutboxItemRetryPending(db, item.id, 'offline_mid_sync', getNow());
+          skippedOffline = true;
+          break;
+        }
+
+        const tsDone = getNow();
+        if (result.slip) {
+          const nextStatus: Slip['status'] =
+            result.exit === 'ask' ? 'needs_input' : 'confirmed';
+          const updatedSlip: Slip = {
+            ...result.slip,
+            id: item.jobId,
+            status: nextStatus,
+            sync: 'synced',
+            ...(item.payload.audioId ? { audioId: item.payload.audioId } : {}),
+          };
+          const normalizedReminder = result.built?.reminder
+            ? { ...result.built.reminder, slipId: item.jobId }
+            : undefined;
+          const normalizedBuilt: BuiltOutput | undefined = result.built
+            ? {
+                ...result.built,
+                ...(normalizedReminder ? { reminder: normalizedReminder } : {}),
+              }
+            : undefined;
+          const customerName =
+            updatedSlip.customer.name || STRINGS.spoken.defaultCustomer;
+
+          await db.jobs.update(item.jobId, {
+            status: nextStatus,
+            sync: 'synced',
+            slip: updatedSlip,
+            ...(normalizedBuilt ? { built: normalizedBuilt } : {}),
+            ...(normalizedReminder ? { reminder: normalizedReminder } : {}),
+            updatedAt: tsDone,
+            lastError: undefined,
+          });
+
+          await logMetricEventToDb(db, {
+            type: 'synced',
+            ts: tsDone,
+            slipId: item.jobId,
+            data: {
+              customerName,
+              total: updatedSlip.total,
+              exit: result.exit,
+            },
+          });
+
+          const info: SyncedSlipInfo = {
+            jobId: item.jobId,
+            customerName,
+            slip: updatedSlip,
+            ...(normalizedBuilt ? { built: normalizedBuilt } : {}),
+          };
+          synced.push(info);
+          options.onItemSynced?.(info);
+        } else {
+          await db.jobs.update(item.jobId, {
+            status: 'draft',
+            sync: 'synced',
+            updatedAt: tsDone,
+            lastError: result.spoken.display,
+          });
+        }
+
+        await removeOutboxItem(db, item.id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const tsErr = getNow();
+        if (!isOnline()) {
+          await markOutboxItemRetryPending(db, item.id, msg, tsErr);
+          skippedOffline = true;
+          break;
+        }
+
+        const currentAttempts = item.attempts + 1;
+        if (currentAttempts >= maxRetries) {
+          failed += 1;
+          await markOutboxItemFailed(db, item.id, msg, tsErr);
+          await db.jobs.update(item.jobId, {
+            sync: 'local_only',
+            lastError: msg,
+            updatedAt: tsErr,
+          });
+        } else {
+          await markOutboxItemRetryPending(db, item.id, msg, tsErr);
+        }
+      }
+    }
+
+    if (skippedOffline) {
+      break;
     }
   }
 

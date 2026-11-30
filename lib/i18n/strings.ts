@@ -19,6 +19,7 @@ export const STRINGS = {
     pill: 'Net nahi · save hai',
     slipReadyToast: 'Slip ready: {customer}',
     slipReadyMultiToast: 'Slip ready: {customer} (+{more})',
+    slipNeedsCheckToast: 'Check karo: {customer}',
   },
   error: {
     mic: 'Mic band hai. Settings me mic chalu karo.',
@@ -132,6 +133,8 @@ export const STRINGS = {
     title: 'Ek sawaal',
     tapOrSpeakHint: 'Chip chuno ya bolke batao',
     speakAnswer: 'Bolke batao',
+    enterAnswerPlaceholder: 'Daam likho (e.g. 250)',
+    applyAnswerBtn: 'Save karo',
     chips: {
       skip: 'Baad me',
     },

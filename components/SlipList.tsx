@@ -43,9 +43,11 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
           const isUnparsedDraft =
             rec.slip.status === 'draft' && rec.slip.items.length === 0;
           const isQueued = rec.sync === 'queued' || rec.slip.sync === 'queued';
+          const isOfflineDraft =
+            isQueued || (isUnparsedDraft && Boolean(rec.audioId || rec.slip.audioId));
+          const isNeedsInput = rec.slip.status === 'needs_input';
           const isSyncedReady =
-            rec.sync === 'synced' &&
-            (rec.slip.status === 'confirmed' || rec.slip.status === 'needs_input');
+            rec.sync === 'synced' && rec.slip.status === 'confirmed';
 
           const customer = rec.slip.customer.name || STRINGS.spoken.defaultCustomer;
           const placeParts = [rec.slip.place, rec.slip.vehicle].filter(Boolean);
@@ -74,9 +76,17 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
                   <p className="font-hand truncate text-[20px] font-bold leading-tight text-[#14329E]">
                     {subtitle}
                   </p>
-                  {isQueued || isUnparsedDraft ? (
+                  {isOfflineDraft ? (
                     <span className="rounded-full border border-[#7A4100] bg-[#FFC53D] px-2.5 py-0.5 text-sm font-extrabold text-[#7A4100]">
                       {STRINGS.home.offlineDraftBadge}
+                    </span>
+                  ) : isUnparsedDraft ? (
+                    <span className="rounded-full border border-[#7A4100] bg-[#FFC53D] px-2.5 py-0.5 text-sm font-extrabold text-[#7A4100]">
+                      {STRINGS.slip.draftBadge}
+                    </span>
+                  ) : isNeedsInput ? (
+                    <span className="rounded-full border border-[#7A4100] bg-[#FFC53D] px-2.5 py-0.5 text-sm font-extrabold text-[#7A4100]">
+                      {STRINGS.slip.amberHint}
                     </span>
                   ) : isSyncedReady ? (
                     <span className="rounded-full bg-[#0B7A4B] px-2.5 py-0.5 text-sm font-extrabold text-white">

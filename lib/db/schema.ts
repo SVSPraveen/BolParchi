@@ -729,11 +729,14 @@ export async function markReminderSettledInDb(
       pending: job.slip.total !== null ? { amount: 0, dueDate: null } : null,
       updatedAt: now,
     };
-    await db.jobs.put({
+    const nextJob: JobRecord = {
       ...job,
       slip: updatedSlip,
       updatedAt: now,
-    });
+    };
+    delete nextJob.reminder;
+    delete nextJob.built;
+    await db.jobs.put(nextJob);
   }
 }
 

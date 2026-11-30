@@ -360,6 +360,8 @@ describe('M6 Dexie Schema, Draft-Before-Network, Outbox, Sync, and Reminders', (
     });
     const updatedJob = await getJobAsSlipByIdFromDb(db, 'job-due-today');
     expect(updatedJob?.slip.pending?.amount).toBe(0);
+    expect(updatedJob?.reminder).toBeUndefined();
+    expect(updatedJob?.built).toBeUndefined();
 
     // Settings persistence
     const savedSettings = await saveSettingsInDb(db, {
@@ -379,5 +381,71 @@ describe('M6 Dexie Schema, Draft-Before-Network, Outbox, Sync, and Reminders', (
     expect(await db.events.list()).toHaveLength(0);
     expect((await getSettingsFromDb(db)).workerName).toBe('Ramesh');
     expect(STRINGS.offline.slipReadyToast).toContain('{customer}');
+  });
+
+  it('normalizes synced reminder.slipId, distinguishes needs_input toast, and drains items enqueued mid-sync', async () => {
+    const db = createMemoryDbAdapter();
+    await saveDraftBeforeNetworkToDb(db, {
+      jobId: 'job-mid-1',
+      transcript: goldenCases.cases[0]!.transcript!,
+      provider: 'demo',
+      trade: 'ac',
+      now: FIXED_NOW,
+    });
+    await enqueueOutboxItem(db, {
+      jobId: 'job-mid-1',
+      op: 'process',
+      payload: {
+        transcript: goldenCases.cases[0]!.transcript!,
+        provider: 'demo',
+        trade: 'ac',
+      },
+      now: FIXED_NOW,
+    });
+
+    let enqueuedMid = false;
+    const res = await syncOutbox({
+      db,
+      isOnline: () => true,
+      now: () => FIXED_NOW,
+      processTranscript: async (input) => {
+        if (!enqueuedMid) {
+          enqueuedMid = true;
+          await saveDraftBeforeNetworkToDb(db, {
+            jobId: 'job-mid-2',
+            transcript: goldenCases.cases[2]!.transcript!, // G03 missing price -> needs_input
+            provider: 'demo',
+            trade: 'electrician',
+            now: FIXED_NOW,
+          });
+          await enqueueOutboxItem(db, {
+            jobId: 'job-mid-2',
+            op: 'process',
+            payload: {
+              transcript: goldenCases.cases[2]!.transcript!,
+              provider: 'demo',
+              trade: 'electrician',
+            },
+            now: FIXED_NOW,
+          });
+        }
+        return runPipeline(input, { now: FIXED_NOW, mode: 'rules', settings: SETTINGS });
+      },
+    });
+
+    expect(res.synced).toHaveLength(2);
+    expect(await countPendingOutbox(db)).toBe(0);
+
+    const job1 = await db.jobs.get('job-mid-1');
+    expect(job1?.reminder?.slipId).toBe('job-mid-1');
+
+    const job2 = await db.jobs.get('job-mid-2');
+    expect(job2?.status).toBe('needs_input');
+
+    // Toast ignores needs_input for "Slip ready" count, or announces "Check karo" when only needs_input synced
+    expect(formatSlipReadyToast(res.synced)).toBe('Slip ready: Sharma ji');
+    expect(formatSlipReadyToast([res.synced[1]!])).toBe(
+      STRINGS.offline.slipNeedsCheckToast.replace('{customer}', res.synced[1]!.customerName),
+    );
   });
 });
