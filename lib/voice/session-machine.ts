@@ -800,6 +800,46 @@ export function reduceSession(
         };
       }
 
+      // Web Speech unsupported -> fall back to Flow Speech Box + Demo chips
+      if (event.code === 'unsupported' && state.provider === 'webspeech') {
+        if (state.status === 'asking' || state.status === 'awaiting_reply') {
+          return {
+            state: {
+              ...state,
+              provider: 'flowfield',
+              micActive: false,
+              showTapChips: state.status === 'asking' ? true : state.showTapChips,
+              showBigButtons:
+                state.status === 'awaiting_reply' ? true : state.showBigButtons,
+              errorMessage: STRINGS.voice.micUnsupported,
+            },
+            effects: [
+              ...stopEffects,
+              { type: 'CANCEL_TIMER', timer: 'asking_timeout' },
+              { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
+              { type: 'SET_FLOW_MIN_CHARS', minChars: 1 },
+              { type: 'HAPTIC', kind: 'error' },
+            ],
+          };
+        }
+
+        return {
+          state: {
+            ...state,
+            status: 'idle',
+            provider: 'flowfield',
+            micActive: false,
+            offerDemoChips: true,
+            errorMessage: STRINGS.voice.micUnsupported,
+          },
+          effects: [
+            ...stopEffects,
+            { type: 'SET_FLOW_MIN_CHARS', minChars: 10 },
+            { type: 'HAPTIC', kind: 'error' },
+          ],
+        };
+      }
+
       if (event.code === 'no-speech' || event.code === 'nomatch') {
         if (state.status === 'asking') {
           return {

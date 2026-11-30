@@ -42,7 +42,7 @@ Numbers are already converted to digits. Rules:
    "X kam kiya / discount X / chhoot X" => a discount item with kind=discount and amount X (positive integer; the Verifier subtracts it).
 5. Warranty: "3 mahine warranty" => { months: 3, days: null, scope: null }. "1 saal warranty" => { months: 12, days: null, scope: null }. "warranty nahi" => warranty = null.
    If it applies to one part only ("chain pe"), put that part in scope.
-6. Customer is the honorific + name at the start ("Sharma ji", "Khan sahab"). Place is the flat, floor, shop or address after it. For bikes/vehicles, put the model/number in vehicle (not place).
+6. Customer is the name + honorific at the start ("Sharma ji", "Khan sahab", "Ali bhai", "Reddy garu"); always keep the honorific. Place is the flat, floor, shop or address after it. For bikes/vehicles, put the model/number in vehicle (not place).
 7. dueText is the exact spoken phrase for the due day ("Friday", "kal", "15 tareekh", "agle hafte"). Do not convert it to a date.
 8. customerPhone is a 10-digit Indian mobile number if spoken, else null.
 9. For every item and for pending, copy the exact words you used into sourceText.

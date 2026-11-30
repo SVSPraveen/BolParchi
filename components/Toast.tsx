@@ -1,14 +1,23 @@
 'use client';
 
+import Link from 'next/link';
 import { STRINGS } from '@/lib/i18n/strings';
 
 export interface ToastProps {
   message: string | null;
   tone?: 'info' | 'success' | 'error';
   onDismiss?: () => void;
+  actionHref?: string;
+  actionLabel?: string;
 }
 
-export function Toast({ message, tone = 'info', onDismiss }: ToastProps) {
+export function Toast({
+  message,
+  tone = 'info',
+  onDismiss,
+  actionHref,
+  actionLabel,
+}: ToastProps) {
   if (!message) return null;
 
   const palette =
@@ -24,14 +33,22 @@ export function Toast({ message, tone = 'info', onDismiss }: ToastProps) {
     <div
       role="status"
       aria-live="polite"
-      className={`flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-2 text-base font-bold shadow-sm ${palette}`}
+      className={`flex min-h-[56px] w-full flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-4 py-2 text-base font-bold shadow-sm ${palette}`}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <span aria-hidden="true" className="text-[20px] leading-none">
           {icon}
         </span>
-        <span>{message}</span>
+        <span className="break-words">{message}</span>
       </div>
+      {actionHref && actionLabel ? (
+        <Link
+          href={actionHref}
+          className="flex min-h-[56px] shrink-0 items-center justify-center rounded-lg px-3 text-sm font-extrabold underline"
+        >
+          {actionLabel}
+        </Link>
+      ) : null}
       {onDismiss ? (
         <button
           type="button"

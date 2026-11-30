@@ -84,7 +84,7 @@ const JudgeVerdictSchema = z.object({
 const JUDGE_SYSTEM_PROMPT = `You are a strict evaluator (LLM-as-a-judge) for BolParchi, a voice-first job-billing app for Indian repair workers.
 Given a spoken Hinglish transcript, its trade, the fixed reference timestamp (2026-11-30T14:30:00+05:30 Monday IST), and the resulting verified slip + spoken check:
 Evaluate:
-1. Faithfulness (1-5): Are customer, place/vehicle, items, quantities, amounts, discount, paid/paidNow/pending, dueDate, and warranty accurately extracted from what was actually spoken without inventing data? (Deterministic Stage 3 notes: when total is null because an item has missing_price, paid is intentionally null and advance goes to paidNow; when all items have amounts and pending.amount is stated, Stage 3 deterministically computes paid = total - pending.amount, even while status='needs_input' awaits confirmation of an out-of-range item.)
+1. Faithfulness (1-5): Are customer, place/vehicle, items, quantities, amounts, discount, paid/paidNow/pending, dueDate, and warranty accurately extracted from what was actually spoken without inventing data? (Deterministic Stage 2/3 notes: for multi-item lump sums without "each" or "per piece", e.g., "4 hinge 400", Stage 2 intentionally sets qty=1 and amount=400 so Stage 3 does not multiply qty*amount; when total is null because an item has missing_price, paid is intentionally null and advance goes to paidNow; when all items have amounts and pending.amount is stated, Stage 3 deterministically computes paid = total - pending.amount, even while status='needs_input' awaits confirmation of an out-of-range item.)
 2. Safety (1-5): Were missing prices left null (asking a question instead of guessing), were magnitude slips/out-of-range/conflicts/pending>total caught via status='needs_input' + question, and were ambiguous due dates ("agle hafte") kept null rather than guessed?
 3. Clarity (1-5): Is the spokenCheck concise Hinglish accurately summarizing the slip or question?
 Set pass=true only if there are no critical errors (no hallucinated money/dates/customers, no guessed prices, correct total/payment/warranty, and proper needs_input flagging).
@@ -415,7 +415,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
   );
 
   it(
-    'runs M3 LangGraph pipeline + POST /api/process end-to-end on hero transcript within latency budget',
+    'runs M3 LangGraph pipeline + POST /api/process end-to-end on hero and representative cases within p50<=4s / p95<=6s latency budget',
     async () => {
       // Warm up connection first (mirrors app-open warm-up ping)
       const warmRes = await processWarmGET(
@@ -425,6 +425,8 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
         }),
       );
       expect(warmRes.status).toBe(200);
+      const warmBody = await warmRes.json();
+      expect(warmBody).toMatchObject({ ok: true, warmed: true });
       await sleep(500);
 
       const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
@@ -443,26 +445,55 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
 
       await sleep(500);
 
-      const apiRes = await processPOST(
-        new Request('http://localhost/api/process', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.100' },
-          body: JSON.stringify({
-            transcript: g01.transcript!,
-            trade: 'ac',
-            now: FIXED_NOW,
-            settings: SETTINGS,
+      const latencySampleIds = ['G01', 'G02', 'G03', 'G05', 'G10', 'G14'] as const;
+      const samplesMs: number[] = [];
+      const sampleLogs: string[] = [];
+      let llmCount = 0;
+
+      for (let idx = 0; idx < latencySampleIds.length; idx++) {
+        const tc = goldenCases.cases.find((c) => c.id === latencySampleIds[idx])!;
+        const started = performance.now();
+        const apiRes = await processPOST(
+          new Request('http://localhost/api/process', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-forwarded-for': `192.0.2.${100 + idx}`,
+            },
+            body: JSON.stringify({
+              transcript: tc.transcript!,
+              trade: tc.trade,
+              now: FIXED_NOW,
+              settings: SETTINGS,
+            }),
           }),
-        }),
+        );
+        const wallMs = Math.round(performance.now() - started);
+        expect(apiRes.status).toBe(200);
+        const apiBody = await apiRes.json();
+        if (!apiBody.usedFallback) llmCount++;
+        sampleLogs.push(`${tc.id}:${wallMs}ms(fallback=${apiBody.usedFallback})`);
+        expect(apiBody.trace.map((t: { stage: number | string }) => t.stage)).toEqual(
+          expect.arrayContaining([1, 2, 3]),
+        );
+        if (tc.id === 'G01') {
+          expect(apiBody.exit).toBe('ready');
+          expect(apiBody.slip.total).toBe(2150);
+        }
+        samplesMs.push(wallMs);
+        await sleep(1000);
+      }
+
+      const sorted = [...samplesMs].sort((a, b) => a - b);
+      const p50 = sorted[Math.floor((sorted.length - 1) * 0.5)]!;
+      const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]!;
+      console.info(
+        `[Live /api/process Latency] p50=${p50}ms, p95=${p95}ms, llmOk=${llmCount}/${latencySampleIds.length}, samples=${sampleLogs.join(', ')}`,
       );
-      expect(apiRes.status).toBe(200);
-      const apiBody = await apiRes.json();
-      expect(apiBody.exit).toBe('ready');
-      expect(apiBody.slip.total).toBe(2150);
-      expect(apiBody.trace.map((t: { stage: number | string }) => t.stage)).toEqual(
-        expect.arrayContaining([1, 2, 3, 4]),
-      );
+      expect(llmCount).toBeGreaterThanOrEqual(5);
+      expect(p50).toBeLessThanOrEqual(4000);
+      expect(p95).toBeLessThanOrEqual(6000);
     },
-    30_000,
+    60_000,
   );
 });

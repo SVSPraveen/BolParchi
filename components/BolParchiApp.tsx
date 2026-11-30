@@ -124,7 +124,8 @@ export function BolParchiApp() {
     session.status === 'sending';
   const isSentPhase = session.status === 'sent';
 
-  const isFlowMode = settings.inputMode === 'flowfield';
+  const isFlowMode =
+    settings.inputMode === 'flowfield' || session.provider === 'flowfield';
   const showToolsRow = debugMode || settings.demoMode || session.offerDemoChips;
 
   const micVisualMode: MicButtonVisualMode = session.micActive
@@ -150,7 +151,7 @@ export function BolParchiApp() {
   return (
     <div className="flex min-h-[calc(100dvh-2rem)] flex-col gap-4">
       {/* Header */}
-      <header className="flex items-center justify-between gap-2 border-b-2 border-[#9AA3B5] pb-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#9AA3B5] pb-3">
         <div className="min-w-0">
           <button
             type="button"
@@ -173,7 +174,7 @@ export function BolParchiApp() {
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <OfflinePill isOnline={session.isOnline} />
 
           {showToolsRow ? (
@@ -215,8 +216,20 @@ export function BolParchiApp() {
       {session.toastMessage && !isSentPhase ? (
         <Toast message={session.toastMessage} tone="info" />
       ) : null}
-      {session.errorMessage && !isSlipPhase && !isListeningPhase ? (
-        <Toast message={session.errorMessage} tone="error" />
+      {session.errorMessage &&
+      !isListeningPhase &&
+      !session.autoMicBlocked &&
+      !session.whatsappFallback?.popupBlocked ? (
+        <Toast
+          message={session.errorMessage}
+          tone="error"
+          {...(session.errorMessage === STRINGS.error.mic
+            ? {
+                actionHref: '/settings',
+                actionLabel: STRINGS.home.settingsAria,
+              }
+            : {})}
+        />
       ) : null}
 
       {/* HOME CONTENT */}
@@ -489,6 +502,7 @@ export function BolParchiApp() {
             </p>
             <button
               type="button"
+              data-testid="flow-mode-btn"
               onClick={() => switchInputMode('flowfield')}
               className="flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
             >
