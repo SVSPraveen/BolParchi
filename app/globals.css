@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+:root {
+  --color-ink-blue: #14329E;
+  --color-paper-yellow: #FFF2A8;
+  --color-stamp-red: #B3121F;
+  --color-desk-grey: #EEF1F7;
+  --color-wa-green: #0B7A4B;
+  --color-flag-amber: #FFC53D;
+  --color-flag-amber-text: #7A4100;
+  --color-perforation: #9AA3B5;
+  --color-surface-white: #FFFFFF;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-desk-grey);
+    color: var(--color-ink-blue);
+    font-family: var(--font-mukta), system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.45;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-hand {
+    font-family: var(--font-kalam), var(--font-mukta), cursive, sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.parchi-card {
+  background-color: var(--color-paper-yellow);
+  border-left: 8px solid var(--color-stamp-red);
+  box-shadow: 0 2px 0 rgba(20, 50, 158, 0.14);
+}
+
+.parchi-divider {
+  border-top: 2px dashed var(--color-perforation);
+}

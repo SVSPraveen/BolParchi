@@ -1,0 +1,218 @@
+import { describe, expect, it } from 'vitest';
+import goldenCases from '@/data/golden_cases.json';
+import { parseIntent } from '@/lib/core/intents';
+import { applySlipPatch, applyVoiceReply } from '@/lib/core/patch';
+import { stage1Clean } from '@/lib/core/stage1-clean';
+import { stage2Rules } from '@/lib/core/stage2-rules';
+import { stage3Verify } from '@/lib/core/stage3-verify';
+import { buildSentConfirmation, buildStage4Output, stage4Build } from '@/lib/core/stage4-build';
+import type { PipelineState, Slip } from '@/lib/core/types';
+
+const NOW = goldenCases._meta.fixedNow;
+const SETTINGS = goldenCases._meta.settings;
+
+async function runDeterministicPipeline(transcript: string, trade: PipelineState['input']['trade'] = 'ac'): Promise<PipelineState> {
+  let state: PipelineState = {
+    now: NOW,
+    tz: 'Asia/Kolkata',
+    input: { transcript, provider: 'demo', trade },
+    settings: SETTINGS,
+    trace: [],
+  };
+  state = { ...state, ...(await stage1Clean(state)) };
+  state = { ...state, ...(await stage2Rules(state)) };
+  state = { ...state, ...(await stage3Verify(state)) };
+  state = { ...state, ...(await stage4Build(state)) };
+  return state;
+}
+
+describe('intents.ts, patch.ts, and stage4-build.ts', () => {
+  it('passes every row of golden_cases.json G13 intent_suite (fix beats confirm and cancel)', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const g01State = await runDeterministicPipeline(g01.transcript!, 'ac');
+    const slip = g01State.verified!.slip;
+
+    const g13 = goldenCases.cases.find((c) => c.id === 'G13')!;
+    for (const tc of g13.tests!) {
+      const parsed = parseIntent(tc.say, slip);
+      expect(parsed.intent, `Failed intent for "${tc.say}"`).toBe(tc.intent);
+      if ('item' in tc && tc.item) {
+        expect(parsed.itemName).toBe(tc.item);
+      }
+      if ('amount' in tc && tc.amount !== undefined) {
+        expect(parsed.amount).toBe(tc.amount);
+      }
+    }
+  });
+
+  it('handles cancel vs confirm precedence ("mat bhejo", "nahi bhejo") and Devanagari fixes', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const g01State = await runDeterministicPipeline(g01.transcript!, 'ac');
+    const slip = g01State.verified!.slip;
+
+    expect(parseIntent('mat bhejo', slip).intent).toBe('cancel');
+    expect(parseIntent('nahi bhejo', slip).intent).toBe('cancel');
+    expect(parseIntent('dobara bolo', slip).intent).toBe('repeat');
+    expect(parseIntent('नहीं रुको', slip).intent).toBe('cancel');
+
+    const devFix = parseIntent('सर्विस 600 करो', slip);
+    expect(devFix.intent).toBe('fix.set_amount');
+    expect(devFix.itemName).toBe('Service charge');
+    expect(devFix.amount).toBe(600);
+
+    const removeWithKaro = parseIntent('gas delete karo', slip);
+    expect(removeWithKaro.intent).toBe('fix.remove_item');
+    expect(removeWithKaro.itemName).toBe('Gas top-up');
+
+    const addWithVerb = parseIntent('aur 150 ka washer laga do', { ...slip, trade: 'plumber' });
+    expect(addWithVerb.intent).toBe('fix.add_item');
+    expect(addWithVerb.itemName).toBe('Washer / teflon');
+    expect(addWithVerb.amount).toBe(150);
+  });
+
+  it('never confirms a slip that still has status=needs_input', async () => {
+    const g03 = goldenCases.cases.find((c) => c.id === 'G03')!;
+    const g03State = await runDeterministicPipeline(g03.transcript!, 'electrician');
+    expect(g03State.verified?.slip.status).toBe('needs_input');
+
+    const blocked = applyVoiceReply(g03State, 'haan bhejo');
+    expect(blocked.action).toBe('ask');
+    expect(blocked.state.verified?.slip.status).toBe('needs_input');
+  });
+
+  it('asks "Kaunsa, {a} ya {b}?" when two slip items tie on fuzzy match', () => {
+    const slip: Slip = {
+      id: 's-tie',
+      status: 'draft',
+      createdAt: NOW,
+      updatedAt: NOW,
+      trade: 'ac',
+      customer: { name: 'Sharma ji', phone: null },
+      place: null,
+      vehicle: null,
+      items: [
+        { id: 'i1', kind: 'part', name: 'Copper pipe', qty: 1, amount: 800, flags: [] },
+        { id: 'i2', kind: 'part', name: 'Drain pipe', qty: 1, amount: 250, flags: [] },
+      ],
+      statedTotal: null,
+      total: 1050,
+      totalDerived: true,
+      paid: null,
+      pending: null,
+      warranty: null,
+      flags: [],
+      transcript: { raw: '', clean: '', provider: 'demo', quality: 1 },
+      sync: 'local_only',
+    };
+
+    const intent = parseIntent('pipe 400 karo', slip);
+    expect(intent.ambiguousItems?.map((i) => i.name)).toEqual(['Copper pipe', 'Drain pipe']);
+
+    const patched = applySlipPatch(slip, intent, NOW);
+    expect(patched.patched).toBe(false);
+    expect(patched.ambiguousQuestion?.display).toBe('Kaunsa, Copper pipe ya Drain pipe?');
+  });
+
+  it('adds a Discount line item (not negative Other) when G04 statedTotal < computedTotal (DECISIONS.md)', () => {
+    const slip: Slip = {
+      id: 's-g04-lower',
+      status: 'needs_input',
+      createdAt: NOW,
+      updatedAt: NOW,
+      trade: 'plumber',
+      customer: { name: 'Khan sahab', phone: null },
+      place: 'Flat 11',
+      vehicle: null,
+      items: [
+        { id: 'i1', kind: 'part', name: 'Tap', qty: 1, amount: 350, flags: [] },
+        { id: 'i2', kind: 'part', name: 'Valve', qty: 1, amount: 200, flags: [] },
+        { id: 'i3', kind: 'labor', name: 'Service charge', qty: 1, amount: 300, flags: [] },
+      ],
+      statedTotal: 800,
+      total: 850,
+      totalDerived: false,
+      paid: null,
+      pending: null,
+      warranty: null,
+      flags: ['total_conflict'],
+      transcript: { raw: '', clean: '', provider: 'demo', quality: 1 },
+      sync: 'local_only',
+    };
+
+    const state: PipelineState = {
+      now: NOW,
+      tz: 'Asia/Kolkata',
+      input: { transcript: '', provider: 'demo', trade: 'plumber' },
+      settings: SETTINGS,
+      verified: { slip, flags: slip.flags },
+      trace: [],
+    };
+    const outcome = applyVoiceReply(state, 'total sahi hai');
+    expect(outcome.action).toBe('patched');
+    expect(outcome.state.verified?.slip.total).toBe(800);
+    const discountItem = outcome.state.verified?.slip.items.find((i) => i.kind === 'discount');
+    expect(discountItem).toMatchObject({
+      name: 'Discount',
+      kind: 'discount',
+      amount: 50,
+    });
+    expect(outcome.state.built?.whatsappText).toContain('• Discount -₹50');
+  });
+
+  it('prevents re-flagging loops after confirming G05 4500 hi hai and applying subsequent fix', async () => {
+    const g05 = goldenCases.cases.find((c) => c.id === 'G05')!;
+    const init = await runDeterministicPipeline(g05.transcript!, 'ac');
+    expect(init.verified?.question?.type).toBe('magnitude_slip');
+
+    const confirmed = applyVoiceReply(init, '4500 hi hai');
+    expect(confirmed.action).toBe('patched');
+    expect(confirmed.state.verified?.slip.status).toBe('draft');
+    expect(confirmed.state.verified?.slip.items[0]?.confirmedAmount).toBe(4500);
+    expect(confirmed.state.verified?.slip.items[0]?.flags).toEqual([]);
+
+    // Subsequent unrelated fix must NOT re-trigger magnitude slip on Capacitor 4500
+    const nextFix = applyVoiceReply(confirmed.state, 'Service 400 karo');
+    expect(nextFix.action).toBe('patched');
+    expect(nextFix.state.verified?.slip.status).toBe('draft');
+    expect(nextFix.state.verified?.question).toBeUndefined();
+    expect(nextFix.state.verified?.slip.total).toBe(4900);
+  });
+
+  it('covers Stage 4 null, singular, vehicle, phone wa.me, ttsNumberWords, and S08 branches', async () => {
+    const g10 = goldenCases.cases.find((c) => c.id === 'G10')!;
+    const g10State = await runDeterministicPipeline(g10.transcript!, 'bike');
+    const g10Wa = g10State.built!.whatsappText;
+    expect(g10Wa).toContain('Rohit bhai · Activa');
+    expect(g10Wa).toContain('🛡️ Warranty: 1 mahina');
+    expect(g10Wa).not.toContain('Mila ₹');
+    expect(g10Wa).not.toContain('Poora mila');
+    expect(g10Wa.length).toBeLessThan(1000);
+    expect(g10State.built!.whatsappLink.startsWith('https://wa.me/?text=')).toBe(true);
+    expect(buildSentConfirmation(g10State.verified!.slip, NOW).display).toBe('Bhej diya.');
+
+    // Pending > 0 without dueDate -> S08 omits due day wording
+    const noDueSlip: Slip = {
+      ...g10State.verified!.slip,
+      customer: { name: 'Rohit bhai', phone: '9876543210' },
+      pending: { amount: 400, dueDate: null },
+      paid: 1250,
+    };
+    const noDueBuilt = buildStage4Output(noDueSlip, NOW, {
+      settings: { ...SETTINGS, ttsNumberWords: true },
+    });
+    expect(noDueBuilt.spoken.tts).toContain('ek hazaar chhe sau pachas');
+    expect(noDueBuilt.whatsappLink.startsWith('https://wa.me/919876543210?text=')).toBe(true);
+    expect(buildSentConfirmation(noDueSlip, NOW).display).toBe(
+      'Bhej diya. 400 pending save kar liya.',
+    );
+
+    // Pending > 0 with dueDate -> S08 includes day
+    const withDueSlip: Slip = {
+      ...noDueSlip,
+      pending: { amount: 400, dueDate: '2026-12-04' },
+    };
+    expect(buildSentConfirmation(withDueSlip, NOW).display).toBe(
+      'Bhej diya. Friday ko 400 yaad dila dunga.',
+    );
+  });
+});

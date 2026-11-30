@@ -1,0 +1,25 @@
+{
+  "name": "BolParchi",
+  "short_name": "BolParchi",
+  "description": "Bol do. Parchi ready. Voice-first job billing and work log for Indian repair workers.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#14329E",
+  "background_color": "#EEF1F7",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

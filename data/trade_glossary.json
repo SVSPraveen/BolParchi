@@ -1,0 +1,219 @@
+{
+  "_meta": {
+    "version": "0.1",
+    "purpose": "Starter data for Stage 1 (Cleaner), Stage 3 (plausibility) and the intent grammar. All matching is case-insensitive. Aliases are phonetic variants; add more from real recordings.",
+    "warnings": [
+      "typicalPriceINR bands are ROUGH. Tune them with 3 real technicians before any pilot.",
+      "Telugu and Tamil entries are UNVERIFIED transliterations. A native speaker must check them before use.",
+      "Lookups are trade-scoped first (active trade), then global. 'board' means PCB for AC but plywood for carpenters; 'plug' means switch-plug for electricians but spark plug for bikes."
+    ]
+  },
+
+  "fillers": ["matlab", "mtlb", "woh", "wo", "wohh", "umm", "um", "uh", "uhh", "hmm", "hm", "arre", "are", "acha", "achha", "basically", "actually", "you know", "मतलब", "वो", "अरे", "अच्छा"],
+  "vocatives": ["bhaiya", "bhai", "boss", "sir", "madam", "didi", "भैया", "भाई"],
+  "currencyMarkers": ["₹", "rs", "rs.", "rupaye", "rupay", "rupee", "rupees", "रुपये", "रुपए", "रु"],
+
+  "durationUnits": {
+    "month": ["mahine", "mahina", "mahinay", "month", "months", "महीने", "महीना"],
+    "year": ["saal", "sal", "year", "years", "साल"],
+    "week": ["hafte", "hafta", "week", "weeks", "हफ्ते"],
+    "day": ["din", "day", "days", "दिन"]
+  },
+
+  "weekdays": {
+    "monday": ["somvar", "somwar", "monday", "mon", "सोमवार"],
+    "tuesday": ["mangalvar", "mangalwar", "tuesday", "tue", "मंगलवार"],
+    "wednesday": ["budhvar", "budhwar", "wednesday", "wed", "बुधवार"],
+    "thursday": ["guruvar", "guruwar", "brihaspativar", "veervar", "thursday", "thu", "गुरुवार", "बृहस्पतिवार"],
+    "friday": ["shukravar", "shukrawar", "friday", "fri", "शुक्रवार"],
+    "saturday": ["shanivar", "shaniwar", "saturday", "sat", "शनिवार"],
+    "sunday": ["ravivar", "raviwar", "itwar", "itwaar", "sunday", "sun", "रविवार"]
+  },
+  "relativeDays": { "aaj": 0, "आज": 0, "kal": 1, "कल": 1, "parso": 2, "परसों": 2 },
+  "dateWords": ["tareekh", "tarikh", "date", "तारीख"],
+
+  "numberWords": {
+    "_format": "[value, primary, [variants], devanagari]",
+    "hindi0to100": [
+      [0, "shunya", ["zero"], "शून्य"],
+      [1, "ek", [], "एक"], [2, "do", [], "दो"], [3, "teen", ["tin"], "तीन"], [4, "chaar", ["char", "chār"], "चार"], [5, "paanch", ["panch", "pach"], "पाँच"],
+      [6, "chhe", ["che", "chhah", "chah", "chhey"], "छह"], [7, "saat", ["sat"], "सात"], [8, "aath", ["ath"], "आठ"], [9, "nau", ["nao"], "नौ"], [10, "das", ["dus"], "दस"],
+      [11, "gyarah", ["gyaarah", "giyarah", "igyarah"], "ग्यारह"], [12, "barah", ["baarah", "bara"], "बारह"], [13, "terah", ["tera", "terha"], "तेरह"], [14, "chaudah", ["chaudha", "chauda"], "चौदह"], [15, "pandrah", ["pandra", "pandhrah"], "पंद्रह"],
+      [16, "solah", ["sola", "solha"], "सोलह"], [17, "satrah", ["satra", "sattrah"], "सत्रह"], [18, "atharah", ["athara", "attharah"], "अठारह"], [19, "unnis", ["unnees", "unis"], "उन्नीस"], [20, "bees", ["bis"], "बीस"],
+      [21, "ikkis", ["ikkees", "ekkis"], "इक्कीस"], [22, "baais", ["bais", "baaees"], "बाईस"], [23, "teis", ["teyis"], "तेईस"], [24, "chaubis", ["chaubees"], "चौबीस"], [25, "pachchis", ["pachis", "pachees"], "पच्चीस"],
+      [26, "chhabbis", ["chhabis"], "छब्बीस"], [27, "sattais", ["sattaees"], "सत्ताईस"], [28, "atthais", ["athaais"], "अट्ठाईस"], [29, "unatis", ["untis"], "उनतीस"], [30, "tees", ["tis"], "तीस"],
+      [31, "ikattis", ["iktis"], "इकतीस"], [32, "battis", ["battees"], "बत्तीस"], [33, "taintis", ["tentis"], "तैंतीस"], [34, "chauntis", ["chautis"], "चौंतीस"], [35, "paintis", ["pentis"], "पैंतीस"],
+      [36, "chhattis", ["chhatis"], "छत्तीस"], [37, "saintis", ["sentis"], "सैंतीस"], [38, "adtis", ["adhtis", "artis"], "अड़तीस"], [39, "untalis", ["untaalis"], "उनतालीस"], [40, "chalis", ["chaalis", "chalees"], "चालीस"],
+      [41, "iktalis", [], "इकतालीस"], [42, "bayalis", ["bayaalis", "beyalis"], "बयालीस"], [43, "taintalis", ["tentalis"], "तैंतालीस"], [44, "chauvalis", ["chavalis", "chauwalis"], "चौवालीस"], [45, "paintalis", ["pentalis"], "पैंतालीस"],
+      [46, "chhiyalis", ["chheyalis"], "छियालीस"], [47, "saintalis", ["sentalis"], "सैंतालीस"], [48, "adtalis", ["artalis"], "अड़तालीस"], [49, "unchas", ["unanchas", "unpachas"], "उनचास"], [50, "pachas", ["pachaas"], "पचास"],
+      [51, "ikyavan", ["ikyaavan"], "इक्यावन"], [52, "bavan", ["baavan"], "बावन"], [53, "trepan", ["tirpan"], "तिरपन"], [54, "chauvan", ["chauwan"], "चौवन"], [55, "pachpan", [], "पचपन"],
+      [56, "chhappan", ["chhapan"], "छप्पन"], [57, "sattavan", ["satavan"], "सत्तावन"], [58, "atthavan", ["athavan"], "अट्ठावन"], [59, "unsath", ["unasath"], "उनसठ"], [60, "saath", ["sath"], "साठ"],
+      [61, "iksath", ["eksath"], "इकसठ"], [62, "baasath", ["basath"], "बासठ"], [63, "tirsath", [], "तिरसठ"], [64, "chausath", [], "चौंसठ"], [65, "painsath", ["pensath"], "पैंसठ"],
+      [66, "chhiyasath", ["chhiyaasath"], "छियासठ"], [67, "sadsath", [], "सड़सठ"], [68, "adsath", [], "अड़सठ"], [69, "unhattar", ["unahattar"], "उनहत्तर"], [70, "sattar", [], "सत्तर"],
+      [71, "ikhattar", ["ekhattar"], "इकहत्तर"], [72, "bahattar", [], "बहत्तर"], [73, "tihattar", ["tehattar"], "तिहत्तर"], [74, "chauhattar", [], "चौहत्तर"], [75, "pachattar", ["pachhattar"], "पचहत्तर"],
+      [76, "chhihattar", ["chhiyattar"], "छिहत्तर"], [77, "satattar", ["satahattar"], "सतहत्तर"], [78, "athattar", ["athahattar"], "अठहत्तर"], [79, "unasi", ["unnasi", "unyasi"], "उनासी"], [80, "assi", [], "अस्सी"],
+      [81, "ikyasi", ["ekyasi"], "इक्यासी"], [82, "bayasi", ["beyasi"], "बयासी"], [83, "tirasi", [], "तिरासी"], [84, "chaurasi", [], "चौरासी"], [85, "pachasi", ["pachaasi"], "पचासी"],
+      [86, "chhiyasi", [], "छियासी"], [87, "satasi", ["sattasi"], "सत्तासी"], [88, "athasi", ["atthasi"], "अट्ठासी"], [89, "nauasi", ["navasi", "nawasi"], "नवासी"], [90, "nabbe", ["nabbay", "navve"], "नब्बे"],
+      [91, "ikyanbe", ["ikyanave"], "इक्यानवे"], [92, "bayanbe", ["bayanave"], "बानवे"], [93, "tiranbe", ["tiranave"], "तिरानवे"], [94, "chauranbe", ["chauranave"], "चौरानवे"], [95, "pachanbe", ["pachanave"], "पचानवे"],
+      [96, "chhiyanbe", ["chhiyanave"], "छियानवे"], [97, "satanbe", ["satanave"], "सत्तानवे"], [98, "athanbe", ["athanave"], "अट्ठानवे"], [99, "ninyanbe", ["ninyanave", "ninnanbe"], "निन्यानवे"], [100, "sau", ["sao"], "सौ"]
+    ],
+    "multipliers": {
+      "sau": { "value": 100, "variants": ["sau", "sao", "सौ"] },
+      "hazaar": { "value": 1000, "variants": ["hazaar", "hazar", "hajar", "hajaar", "हज़ार", "हजार"] },
+      "lakh": { "value": 100000, "variants": ["lakh", "lac", "लाख"] }
+    },
+    "fractions": {
+      "_rule": "dedh=1.5x, dhai=2.5x apply to the next multiplier. sawa/saade/paune X = X+0.25 / X+0.5 / X-0.25 (bare 'sawa' = 1.25). Examples: dedh sau=150, dhai hazaar=2500, saade teen sau=350, paune do sau=175, sawa sau=125.",
+      "dedh": { "type": "times", "value": 1.5, "variants": ["dedh", "derh", "डेढ़"] },
+      "dhai": { "type": "times", "value": 2.5, "variants": ["dhai", "dhaai", "adhai", "ढाई"] },
+      "sawa": { "type": "plus", "value": 0.25, "variants": ["sawa", "sava", "सवा"] },
+      "saade": { "type": "plus", "value": 0.5, "variants": ["saade", "sade", "saadhe", "साढ़े"] },
+      "paune": { "type": "minus", "value": 0.25, "variants": ["paune", "pone", "पौने"] }
+    },
+    "hundredsIdiom": "A spoken number from 11 to 99 followed by 'sau' means n x 100 (barah sau = 1200, pandrah sau = 1500, bais sau = 2200).",
+    "englishUnits": { "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19 },
+    "englishTens": { "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90 },
+    "englishScale": { "hundred": 100, "thousand": 1000 },
+    "englishIdioms": "'four fifty' = 450 (digit then tens word). 'twelve hundred' = 1200. 'fifteen hundred' = 1500.",
+    "telugu_UNVERIFIED": {
+      "units": { "okati": 1, "rendu": 2, "moodu": 3, "naalugu": 4, "aidu": 5, "aaru": 6, "eedu": 7, "enimidi": 8, "tommidi": 9, "padi": 10 },
+      "tens": { "iravai": 20, "muppai": 30, "nalabhai": 40, "yabhai": 50, "aravai": 60, "debbhai": 70, "enabhai": 80, "tombhai": 90 },
+      "scale": { "nooru": 100, "veyyi": 1000 },
+      "example": "aidu nooru = 500"
+    },
+    "tamil_UNVERIFIED": {
+      "units": { "onru": 1, "onnu": 1, "irandu": 2, "moondru": 3, "moonu": 3, "naangu": 4, "aindhu": 5, "aaru": 6, "ezhu": 7, "ettu": 8, "onbadhu": 9, "pathu": 10 },
+      "tens": { "irubadhu": 20, "muppadhu": 30, "nalubadhu": 40, "aimbadhu": 50, "arubadhu": 60, "ezhubadhu": 70, "enbadhu": 80, "thonnooru": 90 },
+      "scale": { "nooru": 100, "aayiram": 1000 },
+      "example": "ainnooru = 500 (contracted form; many speakers say 'aindhu nooru')"
+    }
+  },
+
+  "verbs": {
+    "partReplaced": ["badla", "badli", "badal diya", "badla hai", "change kiya", "replace kiya", "laga diya", "lagaya", "dala", "daala", "dal diya", "bharna", "bhara", "bharai", "बदला", "बदली", "लगाया"],
+    "laborDone": ["safai", "saaf kiya", "theek kiya", "repair kiya", "service kiya", "fit kiya", "सफाई", "ठीक किया"],
+    "telugu_UNVERIFIED": { "partReplaced": ["marchanu", "maarchanu", "vesanu"], "months": ["nelalu", "nela"] },
+    "tamil_UNVERIFIED": { "partReplaced": ["maathinen", "maatrinen", "pottaen"], "months": ["maasam", "maadham", "madham"], "year": ["varusham"] }
+  },
+
+  "paymentPhrases": {
+    "pending": ["lena hai", "lene hain", "baaki", "baki", "pending", "udhaar", "udhar", "baad mein dega", "बाकी", "लेना है"],
+    "paidFull": ["pura mil gaya", "poora mil gaya", "paisa mil gaya", "cash mil gaya", "cash liya", "payment ho gayi", "paid", "online mil gaya", "gpay mil gaya", "phonepe mil gaya", "upi mil gaya", "पूरा मिल गया"],
+    "advance": ["advance", "pehle diya", "pehle mila", "एडवांस"],
+    "discount": ["kam kiya", "discount", "chhoot", "chhut", "rebate", "maaf kiya", "छूट", "कम किया"],
+    "totalWords": ["total", "kul", "टोटल", "कुल"]
+  },
+  "warrantyPhrases": {
+    "warranty": ["warranty", "warrenty", "guarantee", "gyarantee", "gurantee", "वारंटी", "गारंटी"],
+    "none": ["warranty nahi", "no warranty", "bina warranty", "guarantee nahi", "वारंटी नहीं"]
+  },
+
+  "intents": {
+    "confirm": ["haan", "han", "haa", "ha", "haan bhejo", "han bhejo", "bhejo", "bhej do", "bhej dena", "theek hai", "theek hai bhejo", "thik hai", "sahi hai", "ok", "okay", "ok send", "send", "yes", "हाँ", "हां", "हाँ भेजो", "भेज दो", "ठीक है"],
+    "cancel": ["nahi", "nahin", "mat bhejo", "ruko", "ruk", "ruk jao", "rehne do", "cancel", "band karo", "रुको", "नहीं", "रहने दो"],
+    "repeat": ["phir se", "phir se bolo", "dobara", "dubara", "ek baar aur", "repeat", "kya bola", "dobara bolo", "फिर से", "दोबारा"],
+    "fixSetVerbs": ["karo", "kar do", "kardo", "kijiye", "rakho", "likho", "kar de", "kar dena", "badlo", "change karo", "करो", "कर दो"],
+    "addVerbs": ["jodo", "jod do", "add karo", "laga do", "lagao", "जोड़ो", "जोड़ दो"],
+    "removeVerbs": ["hatao", "hata do", "nikalo", "nikal do", "delete", "mita do", "हटाओ", "हटा दो"],
+    "_rule": "Fix patterns beat confirm and cancel. 'nahi, service 600 karo' is a fix.",
+    "telugu_UNVERIFIED": { "confirm": ["avunu", "sare", "pampu", "pampandi"], "cancel": ["kaadu", "vaddu", "aagandi"] },
+    "tamil_UNVERIFIED": { "confirm": ["aama", "sari", "anuppu"], "cancel": ["illa", "venam", "nillunga"] }
+  },
+
+  "trades": [
+    {
+      "id": "generic",
+      "label": "Common to all trades",
+      "items": [
+        { "canonical": "Service charge", "kind": "labor", "typicalPriceINR": [150, 3000], "aliases": ["service charge", "service", "sarvis", "labour", "labor", "majdoori", "mazdoori", "mehnat", "charge", "सर्विस चार्ज", "सर्विस", "मजदूरी"] },
+        { "canonical": "Visit charge", "kind": "labor", "typicalPriceINR": [100, 700], "aliases": ["visit charge", "visiting charge", "visit", "vizit", "aane ka", "gaadi bhada", "transport"] }
+      ]
+    },
+    {
+      "id": "ac",
+      "label": "AC technician",
+      "items": [
+        { "canonical": "Capacitor", "kind": "part", "typicalPriceINR": [150, 1200], "aliases": ["capacitor", "kapasiter", "kapesitar", "capaciter", "capasitor", "cap", "कैपेसिटर", "कपैसिटर"] },
+        { "canonical": "Gas top-up", "kind": "consumable", "typicalPriceINR": [800, 3500], "aliases": ["gas top up", "gas topup", "gas top-up", "gas bharna", "gas bhara", "gas bharai", "gas refill", "gas charging", "gas dala", "gas daala", "gas", "गैस भराई", "गैस"] },
+        { "canonical": "Compressor", "kind": "part", "typicalPriceINR": [4000, 18000], "aliases": ["compressor", "kamprasar", "compresar", "कंप्रेसर"] },
+        { "canonical": "PCB / control board", "kind": "part", "typicalPriceINR": [1800, 9000], "aliases": ["pcb", "p c b", "card", "kard", "board", "control board", "पीसीबी"] },
+        { "canonical": "Fan motor", "kind": "part", "typicalPriceINR": [900, 3500], "aliases": ["fan motor", "fan motar", "indoor motor", "outdoor motor", "blower motor", "फैन मोटर"] },
+        { "canonical": "Remote", "kind": "part", "typicalPriceINR": [250, 900], "aliases": ["remote", "remot", "रिमोट"] },
+        { "canonical": "Sensor", "kind": "part", "typicalPriceINR": [150, 700], "aliases": ["sensor", "thermistor", "thermister", "सेंसर"] },
+        { "canonical": "Contactor", "kind": "part", "typicalPriceINR": [300, 1000], "aliases": ["contactor", "kontaktar"] },
+        { "canonical": "AC service", "kind": "labor", "typicalPriceINR": [400, 1800], "aliases": ["jet service", "jet wash", "wet service", "dry service", "general service", "ac service"] },
+        { "canonical": "Installation", "kind": "labor", "typicalPriceINR": [1200, 4000], "aliases": ["installation", "install", "fitting", "fitting charge", "इंस्टॉल"] },
+        { "canonical": "Uninstallation", "kind": "labor", "typicalPriceINR": [500, 1500], "aliases": ["uninstall", "uninstallation", "nikalna", "khulwai"] },
+        { "canonical": "Gas leak repair", "kind": "labor", "typicalPriceINR": [500, 2500], "aliases": ["leak", "gas leak", "leakage", "welding", "brazing"] },
+        { "canonical": "Copper pipe", "kind": "part", "typicalPriceINR": null, "aliases": ["copper pipe", "copper", "pipe"] },
+        { "canonical": "Drain pipe", "kind": "part", "typicalPriceINR": [100, 500], "aliases": ["drain pipe", "drain"] }
+      ]
+    },
+    {
+      "id": "electrician",
+      "label": "Electrician",
+      "items": [
+        { "canonical": "MCB", "kind": "part", "typicalPriceINR": [120, 1200], "aliases": ["mcb", "m c b", "emsibi", "एमसीबी"] },
+        { "canonical": "Switch", "kind": "part", "typicalPriceINR": [15, 350], "aliases": ["switch", "swich", "suich", "स्विच"] },
+        { "canonical": "Socket", "kind": "part", "typicalPriceINR": [30, 500], "aliases": ["socket", "soket", "plug point", "plug", "सॉकेट"] },
+        { "canonical": "Fan regulator", "kind": "part", "typicalPriceINR": [120, 700], "aliases": ["regulator", "fan regulator", "regulater"] },
+        { "canonical": "Fan capacitor", "kind": "part", "typicalPriceINR": [60, 300], "aliases": ["fan capacitor", "fan kapasiter", "capacitor", "kapasiter"] },
+        { "canonical": "Ceiling fan", "kind": "part", "typicalPriceINR": [1100, 4500], "aliases": ["ceiling fan", "pankha", "fan", "पंखा"] },
+        { "canonical": "LED / tube light", "kind": "part", "typicalPriceINR": [60, 900], "aliases": ["led", "tube light", "tubelight", "batti", "bulb", "बत्ती"] },
+        { "canonical": "RCCB / ELCB", "kind": "part", "typicalPriceINR": [700, 3000], "aliases": ["rccb", "elcb", "r c c b"] },
+        { "canonical": "Wiring", "kind": "part", "typicalPriceINR": null, "aliases": ["wiring", "wire", "taar", "tar", "तार", "वायरिंग"] },
+        { "canonical": "Geyser element", "kind": "part", "typicalPriceINR": [350, 1400], "aliases": ["geyser element", "element", "geyser ka element"] },
+        { "canonical": "Doorbell", "kind": "part", "typicalPriceINR": [150, 1200], "aliases": ["doorbell", "calling bell", "bell"] }
+      ]
+    },
+    {
+      "id": "plumber",
+      "label": "Plumber",
+      "items": [
+        { "canonical": "Tap", "kind": "part", "typicalPriceINR": [100, 2500], "aliases": ["tap", "nal", "nalka", "tonti", "टोंटी", "नल"] },
+        { "canonical": "Valve", "kind": "part", "typicalPriceINR": [80, 1500], "aliases": ["valve", "vaalv", "waalv", "vaal", "ball valve", "वाल्व"] },
+        { "canonical": "Flush tank", "kind": "part", "typicalPriceINR": [1200, 5000], "aliases": ["flush tank", "flush", "cistern", "फ्लश"] },
+        { "canonical": "PVC pipe", "kind": "part", "typicalPriceINR": [50, 1500], "aliases": ["pvc pipe", "pipe", "paip"] },
+        { "canonical": "Elbow / tee", "kind": "part", "typicalPriceINR": [15, 200], "aliases": ["elbow", "elbo", "tee", "bend", "coupling", "union"] },
+        { "canonical": "Washer / teflon", "kind": "consumable", "typicalPriceINR": [5, 100], "aliases": ["washer", "vasar", "teflon", "teflon tape"] },
+        { "canonical": "Mixer", "kind": "part", "typicalPriceINR": [600, 5000], "aliases": ["mixer", "shower mixer", "mixer tap"] },
+        { "canonical": "Blockage clearing", "kind": "labor", "typicalPriceINR": [200, 2000], "aliases": ["choke", "jam", "blockage", "drain safai", "safai", "sewer"] },
+        { "canonical": "Float valve", "kind": "part", "typicalPriceINR": [150, 700], "aliases": ["float", "float valve", "ballcock", "tanki float"] }
+      ]
+    },
+    {
+      "id": "carpenter",
+      "label": "Carpenter",
+      "items": [
+        { "canonical": "Hinge", "kind": "part", "typicalPriceINR": [20, 400], "aliases": ["hinge", "kabja", "kabza", "kabje", "कब्ज़ा"] },
+        { "canonical": "Lock", "kind": "part", "typicalPriceINR": [150, 3500], "aliases": ["lock", "taala", "tala", "ताला"] },
+        { "canonical": "Drawer channel", "kind": "part", "typicalPriceINR": [100, 800], "aliases": ["channel", "drawer channel", "telescopic channel"] },
+        { "canonical": "Handle", "kind": "part", "typicalPriceINR": [20, 500], "aliases": ["handle", "kunda", "kundi", "hatha"] },
+        { "canonical": "Plywood", "kind": "part", "typicalPriceINR": [600, 5000], "aliases": ["plywood", "ply", "board"] },
+        { "canonical": "Laminate", "kind": "part", "typicalPriceINR": [800, 3500], "aliases": ["laminate", "sunmica", "sunmaica", "लैमिनेट"] },
+        { "canonical": "Polish", "kind": "labor", "typicalPriceINR": [500, 6000], "aliases": ["polish", "paalish", "पॉलिश"] },
+        { "canonical": "Fevicol / glue", "kind": "consumable", "typicalPriceINR": [20, 300], "aliases": ["fevicol", "gum", "glue", "adhesive"] }
+      ]
+    },
+    {
+      "id": "bike",
+      "label": "Bike mechanic",
+      "items": [
+        { "canonical": "Tappet setting", "kind": "labor", "typicalPriceINR": [150, 700], "aliases": ["tappet", "tapet", "tappat", "tappet setting", "टैपेट"] },
+        { "canonical": "Chain set", "kind": "part", "typicalPriceINR": [450, 2200], "aliases": ["chain set", "chain sprocket", "chain kit", "chain sprocket set", "chain"] },
+        { "canonical": "Clutch plate", "kind": "part", "typicalPriceINR": [300, 1800], "aliases": ["clutch plate", "clutch set", "clutch", "kalach"] },
+        { "canonical": "Brake pad / shoe", "kind": "part", "typicalPriceINR": [120, 900], "aliases": ["brake shoe", "brake pad", "pad", "shoe", "brake"] },
+        { "canonical": "Engine oil", "kind": "consumable", "typicalPriceINR": [250, 1200], "aliases": ["engine oil", "oil", "injin oil", "ऑयल"] },
+        { "canonical": "Spark plug", "kind": "part", "typicalPriceINR": [80, 600], "aliases": ["spark plug", "sparkplug", "plug", "spark"] },
+        { "canonical": "Air filter", "kind": "part", "typicalPriceINR": [80, 500], "aliases": ["air filter", "filter"] },
+        { "canonical": "Carburetor service", "kind": "labor", "typicalPriceINR": [250, 1000], "aliases": ["carburetor", "carburator", "carb", "karburetar", "कार्बोरेटर"] },
+        { "canonical": "Battery", "kind": "part", "typicalPriceINR": [900, 4000], "aliases": ["battery", "bettari", "बैटरी"] },
+        { "canonical": "Tyre", "kind": "part", "typicalPriceINR": [600, 5000], "aliases": ["tyre", "tire", "tiyar"] },
+        { "canonical": "Tube", "kind": "part", "typicalPriceINR": [150, 700], "aliases": ["tube", "tyoob"] },
+        { "canonical": "Puncture", "kind": "labor", "typicalPriceINR": [30, 200], "aliases": ["puncture", "pancher"] },
+        { "canonical": "Cable / wire", "kind": "part", "typicalPriceINR": [60, 350], "aliases": ["race wire", "accelerator wire", "clutch wire", "wire", "taar"] },
+        { "canonical": "Self motor", "kind": "part", "typicalPriceINR": [1200, 5000], "aliases": ["self motor", "starter motor", "self", "starter"] }
+      ]
+    }
+  ]
+}

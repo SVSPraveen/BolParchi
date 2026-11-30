@@ -1,0 +1,290 @@
+{
+  "_meta": {
+    "purpose": "Ground truth for unit tests (npm run test:golden) AND the Demo chips shown in the app. Each case = one spoken recap (transcript) plus the expected slip. followUps are spoken replies applied after the first result.",
+    "fixedNow": "2026-11-30T14:30:00+05:30",
+    "fixedNowNote": "Monday, IST. Friday = 2026-12-04, Sunday = 2026-12-06, next Monday = 2026-12-07.",
+    "settings": { "workerName": "Ramesh", "businessName": "Ramesh AC Repair", "workerPhone": "9800000010", "nextSlipNo": "BP-20261130-001" },
+    "spokenCheckRule": "'Total {total} rupees' + payment part (', {pending} pending {day}' | ', poora paisa mil gaya' | nothing if payment not mentioned) + warranty part (', {m}-month warranty' | nothing) + '. {name} ko bheju?'. Day label: weekday name within 6 days, 'kal' for tomorrow, 'aaj' for today, else '{d} Mon'.",
+    "stretchNote": "Cases tagged UNVERIFIED use Telugu/Tamil words that must be checked by native speakers before they are used in real tests."
+  },
+
+  "cases": [
+    {
+      "id": "G01", "title": "Hero case (the pitch sentence)", "tags": ["hero", "demo"], "trade": "ac",
+      "transcript": "Sharma ji flat 402, split AC capacitor badla 450, gas top up 1200, service charge 500, teen mahine warranty, Friday ko 500 lena hai",
+      "expect": {
+        "status": "draft", "question": null,
+        "customer": "Sharma ji", "place": "Flat 402",
+        "items": [
+          { "name": "Capacitor", "kind": "part", "amount": 450 },
+          { "name": "Gas top-up", "kind": "consumable", "amount": 1200 },
+          { "name": "Service charge", "kind": "labor", "amount": 500 }
+        ],
+        "total": 2150, "totalDerived": true, "paid": 1650,
+        "pending": { "amount": 500, "dueDate": "2026-12-04" },
+        "warranty": { "months": 3, "endDate": "2027-02-28" },
+        "spokenCheck": "Total 2,150 rupees, 500 pending Friday, 3-month warranty. Sharma ji ko bheju?",
+        "whatsappText": "🧾 *Job Slip BP-20261130-001* · Ramesh AC Repair\nSharma ji · Flat 402\n📅 30 Nov 2026\n\n• Capacitor ₹450\n• Gas top-up ₹1,200\n• Service charge ₹500\n━━━━━━━━\n*Total ₹2,150*\nMila ₹1,650 · *Baaki ₹500* (Fri, 4 Dec 2026)\n\n🛡️ Warranty: 3 mahine (till 28 Feb 2027)\n\nDhanyavaad! — Ramesh · 9800000010"
+      },
+      "followUps": [
+        {
+          "say": "Service 600 karo",
+          "expect": {
+            "changedOnly": ["items[Service charge].amount"],
+            "items": [{ "name": "Service charge", "amount": 600 }],
+            "total": 2250, "paid": 1750, "pending": { "amount": 500, "dueDate": "2026-12-04" }, "warranty": { "months": 3, "endDate": "2027-02-28" },
+            "spokenCheck": "Theek hai. Total 2,250 rupees, 500 pending Friday, 3-month warranty. Sharma ji ko bheju?"
+          }
+        }
+      ]
+    },
+
+    {
+      "id": "G02", "title": "Spoken Hindi number words, fully paid", "tags": ["numbers", "demo"], "trade": "ac",
+      "transcript": "Verma ji B block 12, kapasiter badla char sau pachas, gas bharai barah sau, service paanch sau, chhe mahine ki warranty, paisa pura mil gaya",
+      "expect": {
+        "status": "draft", "customer": "Verma ji", "place": "B block 12",
+        "items": [{ "name": "Capacitor", "amount": 450 }, { "name": "Gas top-up", "amount": 1200 }, { "name": "Service charge", "amount": 500 }],
+        "total": 2150, "paid": 2150, "pending": { "amount": 0, "dueDate": null },
+        "warranty": { "months": 6, "endDate": "2027-05-30" },
+        "spokenCheck": "Total 2,150 rupees, poora paisa mil gaya, 6-month warranty. Verma ji ko bheju?"
+      }
+    },
+
+    {
+      "id": "G03", "title": "Missing price: ask, never guess", "tags": ["verifier", "demo"], "trade": "electrician",
+      "transcript": "Gupta ji teesri manzil, MCB badla, wiring theek ki 800, visit charge 300",
+      "expect": {
+        "status": "needs_input", "flags": ["missing_price"],
+        "items": [{ "name": "MCB", "amount": null, "flags": ["missing_price"] }, { "name": "Wiring", "amount": 800 }, { "name": "Visit charge", "amount": 300 }],
+        "total": null,
+        "question": { "type": "missing_price", "item": "MCB", "display": "MCB kitna likhu?" }
+      },
+      "followUps": [
+        { "say": "MCB 250", "expect": { "status": "draft", "items": [{ "name": "MCB", "amount": 250 }], "total": 1350, "pending": null, "spokenCheck": "Total 1,350 rupees. Gupta ji ko bheju?" } }
+      ]
+    },
+
+    {
+      "id": "G04", "title": "Stated total does not match the items", "tags": ["verifier"], "trade": "plumber",
+      "transcript": "Khan sahab Andheri flat 11, tap badla 350, valve 200, labour 300, total 900",
+      "expect": {
+        "status": "needs_input", "flags": ["total_conflict"], "statedTotal": 900,
+        "items": [{ "name": "Tap", "amount": 350 }, { "name": "Valve", "amount": 200 }, { "name": "Service charge", "amount": 300 }],
+        "question": { "type": "total_conflict", "display": "Total 900 bola, par jod 850 hai. Kaunsa sahi?", "chips": ["Jod 850 sahi", "Total 900 sahi"] }
+      },
+      "followUps": [
+        { "say": "jod sahi hai", "expect": { "status": "draft", "total": 850, "spokenCheck": "Total 850 rupees. Khan sahab ko bheju?" } },
+        { "say": "total sahi hai", "expect": { "status": "draft", "total": 900, "items": [{ "name": "Other", "kind": "other", "amount": 50 }], "spokenCheck": "Total 900 rupees. Khan sahab ko bheju?" } }
+      ]
+    },
+
+    {
+      "id": "G05", "title": "Magnitude slip: 4500 vs 450 (the headline risk)", "tags": ["verifier", "plausibility", "demo"], "trade": "ac",
+      "transcript": "Patel ji flat 7, capacitor 4500, service 300",
+      "expect": {
+        "status": "needs_input", "flags": ["possible_magnitude_slip"],
+        "items": [{ "name": "Capacitor", "amount": 4500, "flags": ["possible_magnitude_slip"] }, { "name": "Service charge", "amount": 300 }],
+        "question": { "type": "magnitude_slip", "item": "Capacitor", "display": "Capacitor 4,500 rupaye? Ya 450?", "chips": ["450", "4,500"] }
+      },
+      "followUps": [
+        { "say": "450", "expect": { "status": "draft", "items": [{ "name": "Capacitor", "amount": 450 }], "total": 750, "spokenCheck": "Total 750 rupees. Patel ji ko bheju?" } },
+        { "say": "4500 hi hai", "expect": { "status": "draft", "items": [{ "name": "Capacitor", "amount": 4500, "flags": [] }], "total": 4800, "spokenCheck": "Total 4,800 rupees. Patel ji ko bheju?" } }
+      ]
+    },
+
+    {
+      "id": "G06", "title": "Pending is more than the total", "tags": ["verifier"], "trade": "electrician",
+      "transcript": "Iyer ji flat 3, fan regulator 300, labour 100, 500 lena hai",
+      "expect": {
+        "status": "needs_input", "flags": ["pending_gt_total"], "total": 400,
+        "question": { "type": "pending_gt_total", "display": "Total 400 hai, par baaki 500 bola. Baaki kitna likhu?" }
+      },
+      "followUps": [
+        { "say": "100", "expect": { "status": "draft", "pending": { "amount": 100, "dueDate": null }, "paid": 300, "spokenCheck": "Total 400 rupees, 100 pending. Iyer ji ko bheju?" } }
+      ]
+    },
+
+    {
+      "id": "G07", "title": "Telugu-English mix (stretch, UNVERIFIED words)", "tags": ["stretch", "UNVERIFIED"], "trade": "electrician",
+      "transcript": "Reddy garu flat 201, MCB marchanu 350, service charge 200, aaru nelalu warranty",
+      "expect": {
+        "status": "draft", "customer": "Reddy garu", "place": "Flat 201",
+        "items": [{ "name": "MCB", "amount": 350 }, { "name": "Service charge", "amount": 200 }],
+        "total": 550, "warranty": { "months": 6, "endDate": "2027-05-30" },
+        "spokenCheck": "Total 550 rupees, 6-month warranty. Reddy garu ko bheju?"
+      }
+    },
+
+    {
+      "id": "G08", "title": "Tamil-English mix (stretch, UNVERIFIED words)", "tags": ["stretch", "UNVERIFIED"], "trade": "electrician",
+      "transcript": "Murugan sir T Nagar flat 5, fan capacitor maathinen 150, service charge 250, moonu maasam warranty",
+      "expect": {
+        "status": "draft", "customer": "Murugan sir", "place": "T Nagar flat 5",
+        "items": [{ "name": "Fan capacitor", "amount": 150 }, { "name": "Service charge", "amount": 250 }],
+        "total": 400, "warranty": { "months": 3, "endDate": "2027-02-28" },
+        "spokenCheck": "Total 400 rupees, 3-month warranty. Murugan sir ko bheju?"
+      }
+    },
+
+    {
+      "id": "G09", "title": "Heavy noise: ask again, do not guess", "tags": ["noise", "demo"], "trade": "ac", "sttConfidence": 0.31,
+      "transcript": "[noise] ... ka ... 450 ... ... sau [noise]",
+      "expect": { "needsRepeat": true, "spokenCheck": null, "spoken": "Shor zyada hai, ek baar phir bolo." }
+    },
+
+    {
+      "id": "G10", "title": "Bike mechanic with vehicle and warranty on one part", "tags": ["bike", "demo"], "trade": "bike",
+      "transcript": "Rohit bhai Activa, tappet setting 300, chain set badla 900, engine oil 450, ek mahina warranty chain pe",
+      "expect": {
+        "status": "draft", "customer": "Rohit bhai", "vehicle": "Activa",
+        "items": [{ "name": "Tappet setting", "kind": "labor", "amount": 300 }, { "name": "Chain set", "kind": "part", "amount": 900 }, { "name": "Engine oil", "kind": "consumable", "amount": 450 }],
+        "total": 1650, "pending": null,
+        "warranty": { "months": 1, "scope": "Chain set", "endDate": "2026-12-30" },
+        "spokenCheck": "Total 1,650 rupees, 1-month warranty. Rohit bhai ko bheju?"
+      }
+    },
+
+    {
+      "id": "G11", "title": "Fix by voice: only one line changes (see G01 followUps)", "tags": ["fix", "demo"], "refersTo": "G01",
+      "note": "Covered by G01.followUps[0]. Assert that nothing except the service charge, the derived total and the derived paid amount changed."
+    },
+
+    {
+      "id": "G12", "title": "Other single-field fixes, each applied to a fresh G01 result", "tags": ["fix"], "refersTo": "G01",
+      "fixes": [
+        { "say": "baaki 700 karo", "expect": { "pending": { "amount": 700, "dueDate": "2026-12-04" }, "paid": 1450 } },
+        { "say": "pending nahi", "expect": { "pending": { "amount": 0, "dueDate": null }, "paid": 2150 } },
+        { "say": "Monday ko lena hai", "expect": { "pending": { "amount": 500, "dueDate": "2026-12-07" } } },
+        { "say": "warranty chhe mahine", "expect": { "warranty": { "months": 6, "endDate": "2027-05-30" } } },
+        { "say": "warranty nahi", "expect": { "warranty": null } },
+        { "say": "gas hata do", "expect": { "total": 950, "paid": 450, "itemsRemoved": ["Gas top-up"] } },
+        { "say": "naam Verma ji", "expect": { "customer": "Verma ji" } },
+        { "say": "wiring 200 jodo", "expect": { "items": [{ "name": "Wiring", "amount": 200 }], "total": 2350, "paid": 1850 } }
+      ]
+    },
+
+    {
+      "id": "G13", "title": "Reply intent classification (fix beats confirm and cancel)", "tags": ["intents"], "type": "intent_suite",
+      "tests": [
+        { "say": "haan bhejo", "intent": "confirm" },
+        { "say": "bhej do", "intent": "confirm" },
+        { "say": "ok send", "intent": "confirm" },
+        { "say": "theek hai bhejo", "intent": "confirm" },
+        { "say": "हाँ भेजो", "intent": "confirm" },
+        { "say": "nahi ruko", "intent": "cancel" },
+        { "say": "mat bhejo", "intent": "cancel" },
+        { "say": "phir se bolo", "intent": "repeat" },
+        { "say": "Service 600 karo", "intent": "fix.set_amount", "item": "Service charge", "amount": 600 },
+        { "say": "capacitor 400 kar do", "intent": "fix.set_amount", "item": "Capacitor", "amount": 400 },
+        { "say": "nahi, service 600 karo", "intent": "fix.set_amount", "item": "Service charge", "amount": 600, "note": "fix beats cancel" },
+        { "say": "haan lekin service 600 karo", "intent": "fix.set_amount", "item": "Service charge", "amount": 600, "note": "fix beats confirm" },
+        { "say": "kuch bhi", "intent": "unknown" }
+      ]
+    },
+
+    {
+      "id": "G14", "title": "Colloquial amounts: dedh, saade, paune", "tags": ["numbers"], "trade": "electrician",
+      "transcript": "Joshi ji 2nd floor, fan capacitor dedh sau, regulator saade teen sau, wiring paune do sau",
+      "expect": {
+        "status": "draft", "customer": "Joshi ji", "place": "2nd floor",
+        "items": [{ "name": "Fan capacitor", "amount": 150 }, { "name": "Fan regulator", "amount": 350 }, { "name": "Wiring", "amount": 175 }],
+        "total": 675, "pending": null, "warranty": null,
+        "spokenCheck": "Total 675 rupees. Joshi ji ko bheju?"
+      }
+    },
+
+    {
+      "id": "G15", "title": "Same number word, two meanings: months vs rupees", "tags": ["numbers"], "trade": "electrician",
+      "transcript": "Nair ji flat 9, MCB teen sau, service teen sau, teen mahine warranty",
+      "expect": {
+        "status": "draft", "items": [{ "name": "MCB", "amount": 300 }, { "name": "Service charge", "amount": 300 }],
+        "total": 600, "warranty": { "months": 3, "endDate": "2027-02-28" },
+        "numberSpanRoles": ["money", "money", "duration"],
+        "spokenCheck": "Total 600 rupees, 3-month warranty. Nair ji ko bheju?"
+      }
+    },
+
+    {
+      "id": "G16", "title": "Discount", "tags": ["payments"], "trade": "plumber",
+      "transcript": "Rao sahab flat 21, tap badla 400, labour 300, sau rupaye kam kiya",
+      "expect": {
+        "status": "draft", "customer": "Rao sahab",
+        "items": [{ "name": "Tap", "amount": 400 }, { "name": "Service charge", "amount": 300 }, { "name": "Discount", "kind": "discount", "amount": 100 }],
+        "total": 600, "spokenCheck": "Total 600 rupees. Rao sahab ko bheju?"
+      }
+    },
+
+    {
+      "id": "G17", "title": "Advance received, balance due on Sunday (pending derived)", "tags": ["payments", "dates"], "trade": "electrician",
+      "transcript": "Singh ji flat 12, geyser element 900, labour 400, advance 1000 mila, baaki Sunday ko",
+      "expect": {
+        "status": "draft", "items": [{ "name": "Geyser element", "amount": 900 }, { "name": "Service charge", "amount": 400 }],
+        "total": 1300, "paid": 1000, "pending": { "amount": 300, "dueDate": "2026-12-06", "derived": true },
+        "spokenCheck": "Total 1,300 rupees, 300 pending Sunday. Singh ji ko bheju?"
+      }
+    },
+
+    {
+      "id": "G18", "title": "Due tomorrow (kal)", "tags": ["dates"], "trade": "electrician",
+      "transcript": "Das ji flat 4, switch badla 120, labour 200, kal 320 lena hai",
+      "expect": {
+        "status": "draft", "items": [{ "name": "Switch", "amount": 120 }, { "name": "Service charge", "amount": 200 }],
+        "total": 320, "paid": 0, "pending": { "amount": 320, "dueDate": "2026-12-01" },
+        "spokenCheck": "Total 320 rupees, 320 pending kal. Das ji ko bheju?"
+      }
+    },
+
+    {
+      "id": "G19", "title": "No warranty, paid in cash", "tags": ["bike", "payments"], "trade": "bike",
+      "transcript": "Ali bhai Splendor, tyre puncture 80, tube badla 250, warranty nahi, cash mil gaya",
+      "expect": {
+        "status": "draft", "vehicle": "Splendor", "items": [{ "name": "Puncture", "amount": 80 }, { "name": "Tube", "amount": 250 }],
+        "total": 330, "pending": { "amount": 0, "dueDate": null }, "warranty": null,
+        "spokenCheck": "Total 330 rupees, poora paisa mil gaya. Ali bhai ko bheju?"
+      }
+    }
+  ],
+
+  "numberTests": [
+    { "say": "paanch sau", "value": 500 }, { "say": "teen sau pachas", "value": 350 }, { "say": "char sau pachas", "value": 450 },
+    { "say": "ek hazar do sau", "value": 1200 }, { "say": "ek hazar do sau pachas", "value": 1250 },
+    { "say": "barah sau", "value": 1200 }, { "say": "pandrah sau", "value": 1500 }, { "say": "bais sau", "value": 2200 },
+    { "say": "do hazaar paanch sau", "value": 2500 }, { "say": "do hazaar paanch sau pachas", "value": 2550 },
+    { "say": "dedh sau", "value": 150 }, { "say": "dhai sau", "value": 250 }, { "say": "dedh hazaar", "value": 1500 }, { "say": "dhai hazaar", "value": 2500 },
+    { "say": "saade teen sau", "value": 350 }, { "say": "saade teen hazaar", "value": 3500 }, { "say": "saade chaar hazaar", "value": 4500 },
+    { "say": "sawa sau", "value": 125 }, { "say": "paune do sau", "value": 175 }, { "say": "paune teen sau", "value": 275 },
+    { "say": "sau", "value": 100 }, { "say": "hazaar", "value": 1000 }, { "say": "ek lakh", "value": 100000 },
+    { "say": "pachas", "value": 50 }, { "say": "unnis", "value": 19 }, { "say": "ninyanbe", "value": 99 },
+    { "say": "four fifty", "value": 450 }, { "say": "twelve hundred", "value": 1200 }, { "say": "fifteen hundred", "value": 1500 },
+    { "say": "पाँच सौ", "value": 500 }, { "say": "बारह सौ", "value": 1200 }, { "say": "डेढ़ सौ", "value": 150 }
+  ],
+
+  "formatTests": [
+    { "n": 999, "indian": "999" }, { "n": 2150, "indian": "2,150" }, { "n": 100000, "indian": "1,00,000" }, { "n": 125000, "indian": "1,25,000" }
+  ],
+
+  "dateTests": [
+    { "say": "Friday", "expect": "2026-12-04" }, { "say": "Sunday", "expect": "2026-12-06" }, { "say": "Monday", "expect": "2026-12-07", "note": "strictly after today" },
+    { "say": "kal", "expect": "2026-12-01" }, { "say": "parso", "expect": "2026-12-02" }, { "say": "aaj", "expect": "2026-11-30" },
+    { "say": "15 tareekh", "expect": "2026-12-15" }, { "say": "agle hafte", "expect": null, "note": "ambiguous: no date, soft question" }
+  ],
+
+  "warrantyTests": [
+    { "from": "2026-11-30", "months": 1, "expect": "2026-12-30" },
+    { "from": "2026-11-30", "months": 3, "expect": "2027-02-28", "note": "clamp to month end" },
+    { "from": "2026-11-30", "months": 6, "expect": "2027-05-30" },
+    { "from": "2026-11-30", "months": 12, "expect": "2027-11-30" },
+    { "from": "2027-01-31", "months": 1, "expect": "2027-02-28" },
+    { "from": "2028-01-31", "months": 1, "expect": "2028-02-29", "note": "leap year" }
+  ],
+
+  "plausibilityTests": [
+    { "item": "Capacitor", "trade": "ac", "amount": 450, "flags": [] },
+    { "item": "Capacitor", "trade": "ac", "amount": 4500, "flags": ["possible_magnitude_slip"], "suggest": 450 },
+    { "item": "Capacitor", "trade": "ac", "amount": 45, "flags": ["possible_magnitude_slip"], "suggest": 450 },
+    { "item": "Gas top-up", "trade": "ac", "amount": 12000, "flags": ["possible_magnitude_slip"], "suggest": 1200 },
+    { "item": "MCB", "trade": "electrician", "amount": 25000, "flags": ["out_of_typical_range"], "note": "above 3x the band max, so a question is asked" },
+    { "item": "Compressor", "trade": "ac", "amount": 9000, "flags": [] }
+  ]
+}
