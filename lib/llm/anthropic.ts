@@ -21,7 +21,7 @@ export async function generateAnthropicJSON<T>(
     return { ok: false, reason: 'error', ms: 0, error: 'Missing ANTHROPIC_API_KEY' };
   }
 
-  const model = opts.model ?? process.env.LLM_MODEL ?? DEFAULT_ANTHROPIC_MODEL;
+  const model = opts.model ?? (process.env.LLM_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL);
   const rawSchema = opts.jsonSchema ?? (z.toJSONSchema(opts.schema) as Record<string, unknown>);
   const toolSchema = toAnthropicToolSchema(rawSchema);
 

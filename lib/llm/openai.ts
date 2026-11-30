@@ -21,7 +21,7 @@ export async function generateOpenAIJSON<T>(
     return { ok: false, reason: 'error', ms: 0, error: 'Missing OPENAI_API_KEY' };
   }
 
-  const model = opts.model ?? process.env.LLM_MODEL ?? DEFAULT_OPENAI_MODEL;
+  const model = opts.model ?? (process.env.LLM_MODEL?.trim() || DEFAULT_OPENAI_MODEL);
   const rawSchema = opts.jsonSchema ?? (z.toJSONSchema(opts.schema) as Record<string, unknown>);
   const { schema: strictSchema, coercedNullablePaths } = toOpenAIStrictSchema(rawSchema);
 

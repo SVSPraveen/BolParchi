@@ -605,6 +605,9 @@ function inferFallbackKind(rawSlice: string): ItemKind {
   return 'other';
 }
 
+export const PER_UNIT_PRICE_REGEX =
+  /\b(?:each|per\s+(?:piece|pieces|pc|pcs|unit|item|meter|metre|ft|foot|kg|litre|liter|nos)|ek\s+k[aei]|prati|hisaab|hisab|rate|ka\s+(?:ek|piece|pc)|(?:piece|pc)\s+ka)\b|@/i;
+
 function extractItemsFromClause(
   clause: string,
   trade: Trade,
@@ -656,7 +659,9 @@ function extractItemsFromClause(
     if (numsBefore.length > 0) {
       const preNum = numsBefore[numsBefore.length - 1]!;
       if (amount !== null && preNum.value >= 1 && preNum.value <= 20) {
-        qty = preNum.value;
+        if (PER_UNIT_PRICE_REGEX.test(sanitized)) {
+          qty = preNum.value;
+        }
       } else if (amount === null && numsAfter.length === 0) {
         // e.g. "450 ka capacitor badla"
         const betweenPreAndEnt = sanitized.slice(preNum.end, ent.start).trim();

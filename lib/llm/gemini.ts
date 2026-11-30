@@ -131,12 +131,11 @@ export async function generateGeminiJSON<T>(
   }
 
   const primaryModel = opts.model ?? (process.env.LLM_MODEL?.trim() || DEFAULT_GEMINI_MODEL);
+  const envFallback = process.env.LLM_FALLBACK_MODEL?.trim();
   const configuredFallback =
     opts.fallbackModel !== undefined
       ? opts.fallbackModel
-      : primaryModel === DEFAULT_GEMINI_MODEL
-        ? (process.env.LLM_FALLBACK_MODEL?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL)
-        : null;
+      : envFallback || (primaryModel === DEFAULT_GEMINI_MODEL ? DEFAULT_GEMINI_FALLBACK_MODEL : null);
   const fallbackModel =
     configuredFallback && configuredFallback !== primaryModel ? configuredFallback : null;
 

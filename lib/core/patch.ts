@@ -1,6 +1,10 @@
 import { resolveDueDate, resolveWarrantyEndDate } from '@/lib/core/dates';
 import { matchGlossaryPhrase } from '@/lib/core/glossary';
-import { matchItemInSlip, parseIntent } from '@/lib/core/intents';
+import {
+  formatCustomerNameKeepHonorific,
+  matchItemInSlip,
+  parseIntent,
+} from '@/lib/core/intents';
 import { verifySlip } from '@/lib/core/stage3-verify';
 import { buildStage4Output } from '@/lib/core/stage4-build';
 import { STRINGS } from '@/lib/i18n/strings';
@@ -81,10 +85,16 @@ export function applySlipPatch(
           return { slip, patched: false, changedFields: [] };
         }
         const target = slip.items[targetIdx]!;
+        const wasPlausibilityFlagged =
+          target.flags.includes('possible_magnitude_slip') ||
+          target.flags.includes('out_of_typical_range');
+        const isConfirmingAmount =
+          Boolean(intent.confirmed) ||
+          (wasPlausibilityFlagged && target.amount === intent.amount);
         const updatedItem: LineItem = {
           ...target,
           amount: intent.amount,
-          ...(intent.confirmed
+          ...(isConfirmingAmount
             ? { confirmedAmount: intent.amount }
             : { confirmedAmount: undefined }),
           flags: target.flags.filter(
@@ -150,9 +160,18 @@ export function applySlipPatch(
       if (!intent.itemName) {
         return { slip, patched: false, changedFields: [] };
       }
-      const glossaryMatch = matchGlossaryPhrase(intent.itemName, slip.trade);
-      const canonicalName = glossaryMatch?.best.canonical ?? intent.itemName;
-      const kind = glossaryMatch?.best.kind ?? 'other';
+      const isDiscountName = /^(?:discount|chhoot|chhut|rebate|kam\s+kiya)$/i.test(
+        intent.itemName.trim(),
+      );
+      const glossaryMatch = isDiscountName
+        ? null
+        : matchGlossaryPhrase(intent.itemName, slip.trade);
+      const canonicalName = isDiscountName
+        ? 'Discount'
+        : (glossaryMatch?.best.canonical ?? intent.itemName);
+      const kind = isDiscountName
+        ? 'discount'
+        : (glossaryMatch?.best.kind ?? 'other');
       const newItem: LineItem = {
         id: nextItemId(slip.items),
         kind,
@@ -513,6 +532,16 @@ export function patchApiOutputToIntent(
           ambiguousItems: ambiguous,
         };
       }
+      const isFlaggedSameAmount = Boolean(
+        matched &&
+          apiOut.amount != null &&
+          matched.amount === apiOut.amount &&
+          (matched.flags.includes('possible_magnitude_slip') ||
+            matched.flags.includes('out_of_typical_range')),
+      );
+      const hasConfirmCue = /\b(?:hi\s+hai|sahi\s+hai|pakka|confirm|theek\s+hai|thik\s+hai)\b/i.test(
+        raw,
+      );
       return {
         intent: 'fix.set_amount',
         raw,
@@ -525,11 +554,18 @@ export function patchApiOutputToIntent(
               ? { itemName: apiOut.name }
               : {}),
         ...(apiOut.amount != null ? { amount: apiOut.amount } : {}),
+        ...(isFlaggedSameAmount || (matched && hasConfirmCue) ? { confirmed: true } : {}),
       };
     }
     case 'add_item': {
-      const glossaryMatch = apiOut.name ? matchGlossaryPhrase(apiOut.name, trade) : null;
-      const canonicalName = glossaryMatch?.best.canonical ?? apiOut.name;
+      const isDiscount = Boolean(
+        apiOut.name && /^(?:discount|chhoot|chhut|rebate|kam\s+kiya)$/i.test(apiOut.name.trim()),
+      );
+      const glossaryMatch =
+        apiOut.name && !isDiscount ? matchGlossaryPhrase(apiOut.name, trade) : null;
+      const canonicalName = isDiscount
+        ? 'Discount'
+        : (glossaryMatch?.best.canonical ?? apiOut.name);
       return {
         intent: 'fix.add_item',
         raw,
@@ -592,13 +628,17 @@ export function patchApiOutputToIntent(
         months: apiOut.months ?? null,
         days: null,
       };
-    case 'set_customer':
+    case 'set_customer': {
+      const formatted = apiOut.customerName?.trim()
+        ? formatCustomerNameKeepHonorific(apiOut.customerName.trim())
+        : '';
       return {
         intent: 'fix.customer',
         raw,
         cleaned,
-        ...(apiOut.customerName ? { customerName: apiOut.customerName } : {}),
+        ...(formatted ? { customerName: formatted } : {}),
       };
+    }
     default:
       return { intent: 'unknown', raw, cleaned };
   }

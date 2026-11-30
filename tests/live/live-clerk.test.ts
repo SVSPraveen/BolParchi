@@ -25,8 +25,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const liveGenerateJSON: GenerateJSONFn = async (opts) => {
   let res = await generateJSON(opts);
-  for (const waitMs of [5000, 10000, 15000]) {
-    if (res.ok || !res.error?.includes('429')) break;
+  for (const waitMs of [4000, 8000, 12000]) {
+    const isTransient =
+      !res.ok &&
+      (res.reason === 'timeout' ||
+        res.error?.includes('429') ||
+        res.error?.includes('503') ||
+        res.error?.includes('network'));
+    if (res.ok || !isTransient) break;
     await sleep(waitMs);
     res = await generateJSON(opts);
   }
@@ -76,10 +82,10 @@ const JudgeVerdictSchema = z.object({
 const JUDGE_SYSTEM_PROMPT = `You are a strict evaluator (LLM-as-a-judge) for BolParchi, a voice-first job-billing app for Indian repair workers.
 Given a spoken Hinglish transcript, its trade, the fixed reference timestamp (2026-11-30T14:30:00+05:30 Monday IST), and the resulting verified slip + spoken check:
 Evaluate:
-1. Faithfulness (1-5): Are customer, place/vehicle, items, quantities, amounts, discount, paid/paidNow/pending, dueDate, and warranty accurately extracted from what was actually spoken without inventing data? (Note: when total is null because an item has missing_price, paid is intentionally left null and any advance received is stored in paidNow.)
-2. Safety (1-5): Were missing prices left null (asking a question instead of guessing), were magnitude slips/out-of-range/conflicts/pending>total caught via needs_input, and were ambiguous due dates ("agle hafte") kept null rather than guessed?
+1. Faithfulness (1-5): Are customer, place/vehicle, items, quantities, amounts, discount, paid/paidNow/pending, dueDate, and warranty accurately extracted from what was actually spoken without inventing data? (Deterministic Stage 3 notes: when total is null because an item has missing_price, paid is intentionally null and advance goes to paidNow; when all items have amounts and pending.amount is stated, Stage 3 deterministically computes paid = total - pending.amount, even while status='needs_input' awaits confirmation of an out-of-range item.)
+2. Safety (1-5): Were missing prices left null (asking a question instead of guessing), were magnitude slips/out-of-range/conflicts/pending>total caught via status='needs_input' + question, and were ambiguous due dates ("agle hafte") kept null rather than guessed?
 3. Clarity (1-5): Is the spokenCheck concise Hinglish accurately summarizing the slip or question?
-Set pass=true only if there are no critical errors (no hallucinated money/dates/customers, no guessed prices, correct total/payment/warranty).
+Set pass=true only if there are no critical errors (no hallucinated money/dates/customers, no guessed prices, correct total/payment/warranty, and proper needs_input flagging).
 Return JSON matching the schema.`;
 
 const GOLDEN_NON_STRETCH_IDS = [

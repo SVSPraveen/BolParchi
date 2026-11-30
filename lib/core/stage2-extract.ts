@@ -11,6 +11,7 @@ import {
   capitalizeFirst,
   classifyPlaceOrVehicle,
   formatCustomerName,
+  PER_UNIT_PRICE_REGEX,
   ruleExtract,
 } from '@/lib/core/stage2-rules';
 import { generateJSON } from '@/lib/llm';
@@ -46,9 +47,6 @@ Numbers are already converted to digits. Rules:
 8. customerPhone is a 10-digit Indian mobile number if spoken, else null.
 9. For every item and for pending, copy the exact words you used into sourceText.
 Return JSON only, matching the schema.`;
-
-const PER_UNIT_PRICE_REGEX =
-  /\b(?:each|per|piece|pieces|pc|pcs|nos|ek\s+ka|ek\s+ki|hisaab|hisab|rate)\b|@/i;
 
 export interface Stage2ExtractOptions {
   now: string;
@@ -204,7 +202,7 @@ export function postProcessClerkOutput(
     if (pendingAmt !== null && pendingAmt !== 0 && !allowedAmounts.has(pendingAmt)) {
       slipFlags.add('amount_not_in_transcript');
     }
-    const dueText = raw.pending.dueText?.trim() || undefined;
+    const dueText = pendingAmt === 0 ? undefined : raw.pending.dueText?.trim() || undefined;
     const dueDate =
       pendingAmt === 0 ? null : dueText ? resolveDueDate(dueText, now) : null;
     pending = {

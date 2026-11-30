@@ -305,4 +305,81 @@ describe('lib/llm adapters & optional-field JSON schema handling', () => {
       expect(res.data).toEqual({ intent: 'set_pending', amount: 300, dueText: 'Friday' });
     }
   });
+
+  it('ignores empty LLM_MODEL env string across all providers and honors custom LLM_FALLBACK_MODEL in Gemini', async () => {
+    // 1. OpenAI with empty LLM_MODEL=""
+    process.env.LLM_PROVIDER = 'openai';
+    process.env.LLM_MODEL = '   ';
+    process.env.OPENAI_API_KEY = 'openai-test-key';
+    const openaiFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"intent":"confirm"}' } }] }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = openaiFetch as unknown as typeof fetch;
+    const oaiRes = await generateJSON({
+      system: 'sys',
+      user: 'usr',
+      schema: PatchApiSchema,
+      timeoutMs: 3500,
+      temperature: 0,
+    });
+    expect(oaiRes.ok).toBe(true);
+    expect(JSON.parse((openaiFetch.mock.calls[0]![1] as RequestInit).body as string).model).toBe(
+      'gpt-4.1-mini',
+    );
+
+    // 2. Anthropic with empty LLM_MODEL=""
+    process.env.LLM_PROVIDER = 'anthropic';
+    process.env.LLM_MODEL = '';
+    process.env.ANTHROPIC_API_KEY = 'anthropic-test-key';
+    const antFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          content: [{ type: 'tool_use', name: 'emit_json', input: { intent: 'confirm' } }],
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = antFetch as unknown as typeof fetch;
+    const antRes = await generateJSON({
+      system: 'sys',
+      user: 'usr',
+      schema: PatchApiSchema,
+      timeoutMs: 3500,
+      temperature: 0,
+    });
+    expect(antRes.ok).toBe(true);
+    expect(JSON.parse((antFetch.mock.calls[0]![1] as RequestInit).body as string).model).toBe(
+      'claude-haiku-4-5-20251001',
+    );
+
+    // 3. Gemini with custom LLM_MODEL + explicit LLM_FALLBACK_MODEL
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.LLM_MODEL = 'gemini-3.1-flash-lite';
+    process.env.LLM_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+    process.env.GEMINI_API_KEY = 'gemini-test-key';
+    const gemFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"intent":"confirm"}' }] } }],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = gemFetch as unknown as typeof fetch;
+    const gemRes = await generateJSON({
+      system: 'sys',
+      user: 'usr',
+      schema: PatchApiSchema,
+      timeoutMs: 3500,
+      temperature: 0,
+    });
+    expect(gemRes.ok).toBe(true);
+    expect(String(gemFetch.mock.calls[1]![0])).toContain('gemini-3.5-flash-lite');
+  });
 });

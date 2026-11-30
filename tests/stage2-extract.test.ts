@@ -351,5 +351,47 @@ describe('M2 Stage 2 Clerk (mock-model fixtures, provenance, retry, fallback)', 
     );
     expect(unitRes.verified?.slip.items[0]?.qty).toBe(4);
     expect(unitRes.verified?.slip.total).toBe(400);
+
+    // "4 pieces hinge 400" has "pieces" as a count unit, NOT per-unit pricing -> must stay qty=1 total 400
+    const piecesLumpFixture = makeFixture({
+      customerName: 'Saini ji',
+      items: [
+        { name: 'Hinge', kind: 'part', qty: 4, amount: 400, sourceText: '4 pieces hinge 400' },
+      ],
+    });
+    const piecesLumpRes = await runWithMockClerk(
+      'Saini ji, 4 pieces hinge 400',
+      'carpenter',
+      async <T>() => ({ ok: true, data: piecesLumpFixture as unknown as T, ms: 20 }),
+    );
+    expect(piecesLumpRes.verified?.slip.items[0]?.qty).toBe(1);
+    expect(piecesLumpRes.verified?.slip.total).toBe(400);
+
+    // Fallback stage2-rules must also treat "4 hinge 400" as qty=1 total 400 (never 4 * 400 = 1600)
+    const fallbackLumpRes = await runWithMockClerk(
+      'Saini ji, lock 1200, 4 hinge 400, fevicol 150',
+      'carpenter',
+      async () => ({ ok: false, reason: 'timeout', ms: 3500 }),
+    );
+    expect(fallbackLumpRes.verified?.slip.items[1]?.qty).toBe(1);
+    expect(fallbackLumpRes.verified?.slip.total).toBe(1750);
+  });
+
+  it('omits spurious dueText when pending.amount is 0', async () => {
+    const paidFixture = makeFixture({
+      customerName: 'Verma ji',
+      items: [{ name: 'MCB', kind: 'part', qty: 1, amount: 300, sourceText: 'MCB 300' }],
+      pending: { amount: 0, dueText: 'aaj', sourceText: 'paid today' },
+    });
+    const res = await runWithMockClerk(
+      'Verma ji MCB 300 paid today',
+      'electrician',
+      async <T>() => ({ ok: true, data: paidFixture as unknown as T, ms: 20 }),
+    );
+    expect(res.verified?.slip.pending).toEqual({
+      amount: 0,
+      dueDate: null,
+      sourceText: 'paid today',
+    });
   });
 });

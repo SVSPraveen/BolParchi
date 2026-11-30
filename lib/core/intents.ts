@@ -75,27 +75,15 @@ function stripFixVerbs(text: string, verbs: string[]): string {
   return working.replace(/\s+/g, ' ').trim();
 }
 
-export function matchItemInSlip(
-  phrase: string,
-  slip: Slip | undefined,
+const CASUAL_ITEM_SUFFIX_REGEX =
+  /\b(?:charge|charges|item|items|paisa|paise|amount|rate|price|bill)\b/g;
+
+function scoreSlipItems(
+  cleanPhrase: string,
+  slip: Slip,
   trade: Trade,
-): { best?: LineItem; ambiguous?: LineItem[]; resolvedName?: string } {
-  const cleanPhrase = normalizeHindiScript(phrase)
-    .replace(/[.,;:!?()[\]{}"'`]+/g, ' ')
-    .replace(/\b(?:ka|ki|ke|the|wala|wali|wale)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!cleanPhrase) return {};
-
+): { scored: { item: LineItem; score: number }[]; glossaryMatch: ReturnType<typeof matchGlossaryPhrase> } {
   const glossaryMatch = matchGlossaryPhrase(cleanPhrase, trade);
-
-  if (!slip || slip.items.length === 0) {
-    return {
-      resolvedName: glossaryMatch?.best.canonical ?? capitalizePhrase(cleanPhrase),
-    };
-  }
-
   const scored: { item: LineItem; score: number }[] = [];
 
   for (const item of slip.items) {
@@ -126,9 +114,42 @@ export function matchItemInSlip(
     }
   }
 
-  if (scored.length === 0) {
+  return { scored, glossaryMatch };
+}
+
+export function matchItemInSlip(
+  phrase: string,
+  slip: Slip | undefined,
+  trade: Trade,
+): { best?: LineItem; ambiguous?: LineItem[]; resolvedName?: string } {
+  const cleanPhrase = normalizeHindiScript(phrase)
+    .replace(/[.,;:!?()[\]{}"'`]+/g, ' ')
+    .replace(/\b(?:ka|ki|ke|the|wala|wali|wale)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleanPhrase) return {};
+
+  const fallbackPhrase = cleanPhrase.replace(CASUAL_ITEM_SUFFIX_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  const hasDistinctFallback = Boolean(fallbackPhrase && fallbackPhrase !== cleanPhrase);
+
+  if (!slip || slip.items.length === 0) {
+    const gm = matchGlossaryPhrase(cleanPhrase, trade) ??
+      (hasDistinctFallback ? matchGlossaryPhrase(fallbackPhrase, trade) : null);
     return {
-      resolvedName: glossaryMatch?.best.canonical ?? capitalizePhrase(cleanPhrase),
+      resolvedName: gm?.best.canonical ?? capitalizePhrase(hasDistinctFallback ? fallbackPhrase : cleanPhrase),
+    };
+  }
+
+  let { scored, glossaryMatch } = scoreSlipItems(cleanPhrase, slip, trade);
+  if (scored.length === 0 && hasDistinctFallback) {
+    ({ scored, glossaryMatch } = scoreSlipItems(fallbackPhrase, slip, trade));
+  }
+
+  if (scored.length === 0) {
+    const gm = glossaryMatch ?? (hasDistinctFallback ? matchGlossaryPhrase(fallbackPhrase, trade) : null);
+    return {
+      resolvedName: gm?.best.canonical ?? capitalizePhrase(cleanPhrase),
     };
   }
 
@@ -156,7 +177,7 @@ function capitalizePhrase(s: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function formatCustomerNameKeepHonorific(rawSlice: string): string {
+export function formatCustomerNameKeepHonorific(rawSlice: string): string {
   const honorifics = new Set(['ji', 'jee', 'sahab', 'saheb', 'bhai', 'bhaiya', 'garu', 'sir', 'madam', 'didi']);
   return rawSlice
     .trim()

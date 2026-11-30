@@ -328,4 +328,56 @@ describe('intents.ts, patch.ts, and stage4-build.ts', () => {
     expect(duePatched.patched).toBe(true);
     expect(duePatched.slip.pending?.dueDate).toBe('2026-12-07');
   });
+
+  it('matches casual "X wala charge" phrases in matchItemInSlip, normalizes customer casing, supports discount add_item, and confirms flagged amounts via /api/patch', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const g01State = await runDeterministicPipeline(g01.transcript!, 'ac');
+    const slip = g01State.verified!.slip;
+
+    const remGasCharge = parseIntent('gas wala charge hata do', slip);
+    expect(remGasCharge.intent).toBe('fix.remove_item');
+    expect(remGasCharge.itemId).toBe('item-2');
+    expect(remGasCharge.itemName).toBe('Gas top-up');
+
+    const remCapCharge = parseIntent('capacitor wala charge hata do', slip);
+    expect(remCapCharge.intent).toBe('fix.remove_item');
+    expect(remCapCharge.itemId).toBe('item-1');
+    expect(remCapCharge.itemName).toBe('Capacitor');
+
+    const llmGasCharge = patchApiOutputToIntent(
+      { intent: 'remove_item', name: 'gas wala charge' },
+      'isme se gas wala charge hata de list se',
+      slip,
+    );
+    expect(llmGasCharge.itemId).toBe('item-2');
+    expect(llmGasCharge.itemName).toBe('Gas top-up');
+
+    const custLower = patchApiOutputToIntent(
+      { intent: 'set_customer', customerName: 'mehta sahab' },
+      'customer mehta sahab kar do',
+      slip,
+    );
+    expect(custLower.customerName).toBe('Mehta sahab');
+
+    const addDiscount = applySlipPatch(
+      slip,
+      { intent: 'fix.add_item', itemName: 'discount', amount: 100, raw: '100 discount jodo', cleaned: '100 discount jodo' },
+      NOW,
+    );
+    expect(addDiscount.slip.items.at(-1)).toMatchObject({ name: 'Discount', kind: 'discount', amount: 100 });
+
+    // Confirming flagged magnitude-slip item via /api/patch must set confirmedAmount so Stage 3 does not loop
+    const g05 = goldenCases.cases.find((c) => c.id === 'G05')!;
+    const g05State = await runDeterministicPipeline(g05.transcript!, 'ac');
+    const g05Slip = g05State.verified!.slip;
+    const confirmViaApi = patchApiOutputToIntent(
+      { intent: 'set_amount', itemId: 'item-1', name: 'Capacitor', amount: 4500 },
+      'haan bhai capacitor ka rate 4500 hi hai pakka',
+      g05Slip,
+    );
+    expect(confirmViaApi.confirmed).toBe(true);
+    const patchedG05 = applySlipPatch(g05Slip, confirmViaApi, NOW);
+    expect(patchedG05.slip.items[0]?.confirmedAmount).toBe(4500);
+    expect(patchedG05.slip.items[0]?.flags).toEqual([]);
+  });
 });
