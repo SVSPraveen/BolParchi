@@ -256,6 +256,43 @@ describe('M4 Voice Adapters', () => {
       abortedRec.emitError('aborted');
       expect(errors).toHaveLength(2);
     });
+
+    it('skips en-IN retry after manual stop() and recovers via fallback timer if browser never fires onend', () => {
+      class HangingStopRecognition extends FakeSpeechRecognition {
+        override stop(): void {
+          this.stopped = true;
+          // Intentionally never fires onend to simulate Android Chrome hang
+        }
+      }
+
+      const adapter = createWebSpeechSttAdapter({
+        getConstructor: () => HangingStopRecognition,
+      });
+      const finals: Array<{ text: string; confidence?: number; lang?: string }> = [];
+      adapter.onFinal((r) => finals.push(r));
+
+      // Low confidence after manual stop() must NOT open a second en-IN mic session
+      adapter.start({ lang: 'hi-IN' });
+      const rec1 = FakeSpeechRecognition.instances[0]!;
+      rec1.emitResult('service 500', 0.3, true);
+      adapter.stop();
+      vi.advanceTimersByTime(1500);
+      expect(FakeSpeechRecognition.instances).toHaveLength(1);
+      expect(finals[0]).toMatchObject({
+        text: 'service 500',
+        confidence: 0.3,
+        lang: 'hi-IN',
+      });
+
+      // Hanging stop() with only interim text finalizes cleanly at 1500ms
+      adapter.start({ lang: 'hi-IN' });
+      const rec2 = FakeSpeechRecognition.instances[1]!;
+      rec2.emitResult('capacitor badla 450', 0, false);
+      adapter.stop();
+      expect(finals).toHaveLength(1);
+      vi.advanceTimersByTime(1500);
+      expect(finals[1]?.text).toBe('capacitor badla 450');
+    });
   });
 
   describe('stt-flowfield', () => {
@@ -340,7 +377,24 @@ describe('M4 Voice Adapters', () => {
 
       vi.advanceTimersByTime(1900);
       expect(finals).toEqual(['450']);
+
+      // Subsequent start({ minChars: 1 }) must NOT re-use stale already-submitted text
+      adapter.start({ minChars: 1 });
+      expect(adapter.getText()).toBe('');
+      adapter.stop();
+      expect(finals).toEqual(['450']);
+
       detach();
+    });
+
+    it('auto-activates on input when autoActivateOnInput=true without prior start()', () => {
+      const adapter = createFlowFieldSttAdapter({ autoActivateOnInput: true });
+      const finals: string[] = [];
+      adapter.onFinal((r) => finals.push(r.text));
+
+      adapter.notifyInput('Sharma ji capacitor 450, service 500');
+      vi.advanceTimersByTime(1900);
+      expect(finals).toEqual(['Sharma ji capacitor 450, service 500']);
     });
   });
 
@@ -429,6 +483,32 @@ describe('M4 Voice Adapters', () => {
       await startPromise;
 
       expect(stopTrack).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases stream and emits no-speech if stop() is called while getUserMedia is pending', async () => {
+      const stopTrack = vi.fn();
+      let resolveMedia!: (s: MediaStream) => void;
+      const createRecorderMock = vi.fn();
+      const adapter = createRecordedSttAdapter({
+        getUserMedia: () =>
+          new Promise<MediaStream>((resolve) => {
+            resolveMedia = resolve;
+          }),
+        createRecorder: createRecorderMock as unknown as () => MediaRecorder,
+      });
+      const errors: Array<{ code: string }> = [];
+      adapter.onError((e) => errors.push(e));
+
+      const startPromise = adapter.start();
+      adapter.stop();
+      resolveMedia({
+        getTracks: () => [{ stop: stopTrack }],
+      } as unknown as MediaStream);
+      await startPromise;
+
+      expect(stopTrack).toHaveBeenCalledTimes(1);
+      expect(createRecorderMock).not.toHaveBeenCalled();
+      expect(errors[0]?.code).toBe('no-speech');
     });
   });
 

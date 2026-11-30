@@ -551,18 +551,21 @@ describe('M4 Session State Machine & Driver', () => {
       });
       await vi.advanceTimersByTimeAsync(0);
 
-      // Popup blocker stopped window.open -> stays in `sending` with manual WhatsApp fallback!
+      // 5. Popup blocker stopped window.open -> stays in `sending` with manual WhatsApp fallback!
       expect(saveSentSpy).toHaveBeenCalledTimes(1);
       expect(openWhatsAppSpy).toHaveBeenCalledTimes(1);
       expect(driver.getState().status).toBe('sending');
       expect(driver.getState().whatsappFallback?.popupBlocked).toBe(true);
       expect(driver.getState().whatsappFallback?.url).toContain('https://wa.me/');
+      // Must NOT prematurely claim "Bhej diya" while popup is blocked
+      expect(driver.getState().ttsSpeakId).toBe('wa-blocked');
 
-      // 5. Worker taps manual "WhatsApp kholo" fallback -> sent -> 2s toast -> idle
+      // 6. Worker taps manual "WhatsApp kholo" fallback -> cancels blocked TTS, speaks S08, sent -> 2s toast -> idle
       allowPopup = true;
       driver.dispatch({ type: 'WHATSAPP_FALLBACK_OPENED' });
       expect(driver.getState().status).toBe('sent');
       expect(driver.getState().toastMessage).toBe(STRINGS.sent.toast);
+      expect(tts.activeId()).toBe('s08-sent');
 
       await vi.advanceTimersByTimeAsync(2000);
       expect(driver.getState().status).toBe('idle');
@@ -663,8 +666,19 @@ describe('M4 Session State Machine & Driver', () => {
 
       driver.dispatch({ type: 'FLOW_CANCEL' });
       expect(driver.getState().flowPendingSubmit).toBe(false);
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(35_000);
       expect(driver.getState().status).toBe('listening');
+
+      // 3b. Direct dictation into Flow Speech Box from `idle` even when provider is `webspeech`
+      driver.dispatch({ type: 'RESET' });
+      driver.dispatch({ type: 'SET_PROVIDER', provider: 'webspeech' });
+      expect(driver.getState().status).toBe('idle');
+      driver.getFlowAdapter().notifyInput(goldenCases.cases[0]!.transcript!);
+      expect(driver.getState().status).toBe('listening');
+      await vi.advanceTimersByTimeAsync(1900);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(driver.getState().status).toBe('confirming');
+      expect(driver.getState().slip?.total).toBe(2150);
 
       // 4. Slow processing (> 6s) triggers rules fallback in driver
       driver.dispatch({ type: 'RESET' });
@@ -699,6 +713,39 @@ describe('M4 Session State Machine & Driver', () => {
 
       driver.dispose();
       neverResolvesDriver.dispose();
+    });
+
+    it('cancels awaiting_reply_timeout / asking_timeout when worker begins speaking (STT_INTERIM) and prevents autoMicBlocked loops', () => {
+      const state = {
+        ...createInitialSessionState({ provider: 'webspeech' }),
+        status: 'awaiting_reply' as const,
+        micActive: true,
+      };
+      const tInterim = reduceSession(state, {
+        type: 'STT_INTERIM',
+        text: 'Nahi, capacitor ka rate',
+        provider: 'webspeech',
+      });
+      expect(tInterim.effects).toContainEqual({
+        type: 'CANCEL_TIMER',
+        timer: 'awaiting_reply_timeout',
+      });
+      expect(tInterim.effects).toContainEqual({
+        type: 'START_TIMER',
+        timer: 'listening_silence',
+        ms: SESSION_TIMINGS.listeningSilenceMs,
+      });
+
+      const tBlocked = reduceSession(state, {
+        type: 'STT_ERROR',
+        code: 'not-allowed',
+        message: 'User gesture required',
+      });
+      expect(tBlocked.state.autoMicBlocked).toBe(true);
+      expect(tBlocked.effects).toContainEqual({
+        type: 'CANCEL_TIMER',
+        timer: 'awaiting_reply_timeout',
+      });
     });
   });
 });

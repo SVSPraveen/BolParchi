@@ -12,6 +12,7 @@ export interface FlowFieldOptions {
   settleDelayMs?: number;
   confirmCountdownMs?: number;
   defaultMinChars?: number;
+  autoActivateOnInput?: boolean;
 }
 
 export const FLOW_SETTLE_DELAY_MS = 900;
@@ -24,6 +25,7 @@ export function createFlowFieldSttAdapter(
   const settleDelayMs = options.settleDelayMs ?? FLOW_SETTLE_DELAY_MS;
   const confirmCountdownMs = options.confirmCountdownMs ?? FLOW_CONFIRM_COUNTDOWN_MS;
   const defaultMinChars = options.defaultMinChars ?? FLOW_MIN_CHARS;
+  const autoActivateOnInput = options.autoActivateOnInput ?? false;
 
   const interimListeners = new Set<(text: string) => void>();
   const finalListeners = new Set<(r: SttFinalResult) => void>();
@@ -35,6 +37,7 @@ export function createFlowFieldSttAdapter(
   let activeLang: SttLang = 'hi-IN';
   let activeMinChars = defaultMinChars;
   let currentText = '';
+  let lastSubmittedText: string | null = null;
   let phase: FlowFieldPhase = 'idle';
   let composing = false;
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -89,6 +92,7 @@ export function createFlowFieldSttAdapter(
       return false;
     }
     active = false;
+    lastSubmittedText = trimmed;
     emitStatus('submitted', 0);
     emitFinal(trimmed);
     return true;
@@ -121,8 +125,12 @@ export function createFlowFieldSttAdapter(
   };
 
   const notifyInput = (text: string, isComposing = false) => {
+    lastSubmittedText = null;
     currentText = text;
     composing = isComposing;
+    if (!active && autoActivateOnInput && text.trim().length > 0) {
+      active = true;
+    }
     emitInterim(text);
     if (active) {
       scheduleSettle();
@@ -176,19 +184,30 @@ export function createFlowFieldSttAdapter(
     isSupported: () => true,
     start(opts?: SttStartOptions) {
       clearTimers();
+      const wasSubmitted = phase === 'submitted';
       active = true;
       composing = false;
       activeLang = opts?.lang ?? 'hi-IN';
       activeMinChars = opts?.minChars ?? defaultMinChars;
+      if (wasSubmitted) {
+        currentText = '';
+      }
       if (textareaEl) {
-        currentText = textareaEl.value;
+        const taVal = textareaEl.value;
+        if (!(wasSubmitted && lastSubmittedText !== null && taVal.trim() === lastSubmittedText)) {
+          currentText = taVal;
+        }
         try {
           textareaEl.focus();
         } catch {
           // ignore focus failures in non-interactive environments
         }
       }
-      emitStatus(currentText.trim() ? 'typing' : 'idle', 0);
+      if (currentText.trim().length > 0) {
+        scheduleSettle();
+      } else {
+        emitStatus('idle', 0);
+      }
     },
     stop() {
       if (!active) {
@@ -207,6 +226,8 @@ export function createFlowFieldSttAdapter(
       clearTimers();
       active = false;
       composing = false;
+      currentText = '';
+      lastSubmittedText = null;
       emitStatus('idle', 0);
     },
     dispose() {

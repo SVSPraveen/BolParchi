@@ -36,6 +36,7 @@ export function createRecordedSttAdapter(deps: RecordedSttDeps = {}): SttAdapter
   let activeRecorder: MediaRecorder | null = null;
   let activeLang: SttLang = 'hi-IN';
   let aborted = false;
+  let stopRequested = false;
   let chunks: Blob[] = [];
 
   const emitFinal = (res: SttFinalResult) => {
@@ -88,6 +89,7 @@ export function createRecordedSttAdapter(deps: RecordedSttDeps = {}): SttAdapter
     sessionGen += 1;
     const gen = sessionGen;
     aborted = false;
+    stopRequested = false;
     activeLang = opts?.lang ?? 'hi-IN';
     chunks = [];
     cleanupMedia();
@@ -128,6 +130,16 @@ export function createRecordedSttAdapter(deps: RecordedSttDeps = {}): SttAdapter
 
     if (sessionGen !== gen || aborted) {
       releaseTracks(stream);
+      return;
+    }
+
+    if (stopRequested) {
+      releaseTracks(stream);
+      emitError({
+        code: 'no-speech',
+        message: STRINGS.spoken.s12.display,
+        recoverable: true,
+      });
       return;
     }
 
@@ -239,6 +251,7 @@ export function createRecordedSttAdapter(deps: RecordedSttDeps = {}): SttAdapter
     isSupported,
     start,
     stop() {
+      stopRequested = true;
       const rec = activeRecorder;
       if (rec && rec.state !== 'inactive') {
         try {

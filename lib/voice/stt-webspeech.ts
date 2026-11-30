@@ -93,6 +93,14 @@ export function createWebSpeechSttAdapter(
   let retriedFallback = false;
   let primaryFallbackLang: SttLang | undefined;
   let firstAttemptResult: SttFinalResult | null = null;
+  let stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearStopFallbackTimer = () => {
+    if (stopFallbackTimer !== null) {
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = null;
+    }
+  };
 
   const emitInterim = (text: string) => {
     for (const cb of interimListeners) {
@@ -175,6 +183,7 @@ export function createWebSpeechSttAdapter(
 
     rec.onerror = (ev: BrowserSpeechRecognitionErrorEvent) => {
       if (sessionGen !== gen || activeRec !== rec) return;
+      clearStopFallbackTimer();
       if (ev.error === 'aborted' && abortedByUser) {
         errorHandled = true;
         return;
@@ -207,6 +216,7 @@ export function createWebSpeechSttAdapter(
 
     rec.onend = () => {
       if (sessionGen !== gen || activeRec !== rec) return;
+      clearStopFallbackTimer();
       activeRec = null;
 
       if (abortedByUser || errorHandled) {
@@ -240,6 +250,7 @@ export function createWebSpeechSttAdapter(
 
       if (
         (isEmpty || isExplicitLowConfidence) &&
+        !stoppedByUser &&
         !retriedFallback &&
         primaryFallbackLang &&
         primaryFallbackLang !== lang
@@ -298,6 +309,7 @@ export function createWebSpeechSttAdapter(
   };
 
   const abortInternal = () => {
+    clearStopFallbackTimer();
     sessionGen += 1;
     abortedByUser = true;
     const prev = activeRec;
@@ -329,10 +341,26 @@ export function createWebSpeechSttAdapter(
     },
     stop() {
       stoppedByUser = true;
+      const rec = activeRec;
+      const gen = sessionGen;
+      if (!rec) return;
+      clearStopFallbackTimer();
       try {
-        activeRec?.stop();
+        rec.stop();
       } catch {
         // ignore if already stopped
+      }
+      if (activeRec === rec && sessionGen === gen) {
+        stopFallbackTimer = setTimeout(() => {
+          stopFallbackTimer = null;
+          if (sessionGen !== gen || activeRec !== rec) return;
+          try {
+            rec.abort();
+          } catch {
+            // ignore
+          }
+          rec.onend?.call(rec, new Event('end'));
+        }, 1500);
       }
     },
     abort() {

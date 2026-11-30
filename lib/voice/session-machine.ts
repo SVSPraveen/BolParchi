@@ -532,19 +532,28 @@ export function reduceSession(
     }
 
     case 'STT_INTERIM': {
+      const fromFlow = event.provider === 'flowfield' || state.provider === 'flowfield';
+      const shouldPromoteFlow =
+        fromFlow &&
+        (state.status === 'idle' || state.status === 'noisy_retry') &&
+        event.text.trim().length > 0;
+      const nextStatus = shouldPromoteFlow ? 'listening' : state.status;
       if (
-        state.status !== 'listening' &&
-        state.status !== 'asking' &&
-        state.status !== 'awaiting_reply'
+        nextStatus !== 'listening' &&
+        nextStatus !== 'asking' &&
+        nextStatus !== 'awaiting_reply'
       ) {
         return { state, effects: [] };
       }
       const effects: SessionEffect[] = [];
-      if (
-        state.provider !== 'flowfield' &&
-        state.micActive &&
-        event.text.trim().length > 0
-      ) {
+      const hasNonEmptyText = event.text.trim().length > 0;
+      if (hasNonEmptyText && (nextStatus === 'asking' || nextStatus === 'awaiting_reply')) {
+        effects.push(
+          { type: 'CANCEL_TIMER', timer: 'asking_timeout' },
+          { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
+        );
+      }
+      if (!fromFlow && state.micActive && hasNonEmptyText) {
         effects.push({
           type: 'START_TIMER',
           timer: 'listening_silence',
@@ -554,6 +563,8 @@ export function reduceSession(
       return {
         state: {
           ...state,
+          status: nextStatus,
+          ...(shouldPromoteFlow ? { provider: 'flowfield' as const } : {}),
           interimText: event.text,
           errorMessage: null,
         },
@@ -571,10 +582,17 @@ export function reduceSession(
         nextStatus === 'asking' ||
         nextStatus === 'awaiting_reply';
       const minChars = nextStatus === 'listening' ? 10 : 1;
+      const hasNonEmptyText = event.text.trim().length > 0;
       const effects: SessionEffect[] = [
         { type: 'CANCEL_TIMER', timer: 'flow_settle' },
         { type: 'CANCEL_TIMER', timer: 'flow_countdown' },
       ];
+      if (hasNonEmptyText && (nextStatus === 'asking' || nextStatus === 'awaiting_reply')) {
+        effects.push(
+          { type: 'CANCEL_TIMER', timer: 'asking_timeout' },
+          { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
+        );
+      }
       if (activeForFlow && !event.isComposing && event.text.trim().length >= minChars) {
         effects.push({
           type: 'START_TIMER',
@@ -621,11 +639,14 @@ export function reduceSession(
       return {
         state: {
           ...state,
+          micActive: false,
           flowPendingSubmit: false,
         },
         effects: [
           { type: 'CANCEL_TIMER', timer: 'flow_settle' },
           { type: 'CANCEL_TIMER', timer: 'flow_countdown' },
+          { type: 'CANCEL_TIMER', timer: 'listening_max' },
+          { type: 'WAKE_LOCK_RELEASE' },
         ],
       };
     }
@@ -636,10 +657,14 @@ export function reduceSession(
         state.status === 'idle' || state.status === 'noisy_retry'
           ? 'listening'
           : state.status;
-      return resolveReplyActionUtterance(
+      const resolved = resolveReplyActionUtterance(
         { ...state, status: nextStatus, provider: 'flowfield' },
         text,
       );
+      return {
+        state: resolved.state,
+        effects: [{ type: 'CANCEL_FLOW_PENDING' }, ...resolved.effects],
+      };
     }
 
     case 'STT_FINAL': {
@@ -715,7 +740,12 @@ export function reduceSession(
               showTapChips: state.status === 'asking' ? true : state.showTapChips,
               errorMessage: STRINGS.voice.autoMicBlockedHint,
             },
-            effects: [...stopEffects, { type: 'HAPTIC', kind: 'error' }],
+            effects: [
+              ...stopEffects,
+              { type: 'CANCEL_TIMER', timer: 'asking_timeout' },
+              { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
+              { type: 'HAPTIC', kind: 'error' },
+            ],
           };
         }
 
@@ -1290,8 +1320,12 @@ export function reduceSession(
         display: STRINGS.sent.toast,
         tts: STRINGS.spoken.s08.settledTts,
       };
+      const cancelBlockedTts =
+        state.ttsActive && state.ttsSpeakId === 'wa-blocked';
       const shouldSpeakS08 =
-        event.type === 'WHATSAPP_OPEN_SUCCEEDED' && !state.ttsActive;
+        (event.type === 'WHATSAPP_OPEN_SUCCEEDED' ||
+          event.type === 'WHATSAPP_FALLBACK_OPENED') &&
+        (!state.ttsActive || cancelBlockedTts);
       return {
         state: {
           ...state,
@@ -1299,9 +1333,14 @@ export function reduceSession(
           whatsappFallback: null,
           errorMessage: null,
           toastMessage: STRINGS.sent.toast,
-          ...(shouldSpeakS08 ? { ttsActive: true, ttsSpeakId: 's08-sent' } : {}),
+          ...(shouldSpeakS08
+            ? { ttsActive: true, ttsSpeakId: 's08-sent' }
+            : cancelBlockedTts
+              ? { ttsActive: false, ttsSpeakId: null }
+              : {}),
         },
         effects: [
+          ...(cancelBlockedTts ? [{ type: 'CANCEL_TTS' } satisfies SessionEffect] : []),
           ...(shouldSpeakS08
             ? [{ type: 'SPEAK_TTS', id: 's08-sent', spoken: sentSpoken } satisfies SessionEffect]
             : []),
@@ -1318,9 +1357,9 @@ export function reduceSession(
       if (state.status !== 'sending') {
         return { state, effects: [] };
       }
-      const sentSpoken = state.spoken ?? {
-        display: STRINGS.sent.toast,
-        tts: STRINGS.spoken.s08.settledTts,
+      const blockedSpoken = {
+        display: STRINGS.voice.whatsappPopupBlocked,
+        tts: STRINGS.voice.whatsappPopupBlocked,
       };
       return {
         state: {
@@ -1334,11 +1373,11 @@ export function reduceSession(
               },
           errorMessage: STRINGS.voice.whatsappPopupBlocked,
           ttsActive: true,
-          ttsSpeakId: 's08-sent',
+          ttsSpeakId: 'wa-blocked',
         },
         effects: [
           { type: 'HAPTIC', kind: 'error' },
-          { type: 'SPEAK_TTS', id: 's08-sent', spoken: sentSpoken },
+          { type: 'SPEAK_TTS', id: 'wa-blocked', spoken: blockedSpoken },
         ],
       };
     }
@@ -1453,6 +1492,11 @@ export function reduceSession(
                   timer: 'awaiting_reply_timeout',
                   ms: SESSION_TIMINGS.awaitingReplyTimeoutMs,
                 },
+                {
+                  type: 'START_TIMER',
+                  timer: 'listening_max',
+                  ms: SESSION_TIMINGS.listeningMaxMs,
+                },
               ],
             };
           }
@@ -1485,7 +1529,7 @@ export function reduceSession(
           if (!state.micActive && state.status !== 'listening') {
             return { state, effects: [] };
           }
-          if (state.provider === 'flowfield' && state.interimText.trim().length > 0) {
+          if (state.provider === 'flowfield') {
             return resolveReplyActionUtterance(state, state.interimText);
           }
           return {
@@ -1706,7 +1750,7 @@ export function createVoiceSessionDriver(
 ): VoiceSessionDriver {
   const flowAdapter =
     (deps.adapters?.flowfield as FlowFieldAdapter | undefined) ??
-    createFlowFieldSttAdapter();
+    createFlowFieldSttAdapter({ autoActivateOnInput: true });
   const demoAdapter =
     (deps.adapters?.demo as DemoSttAdapter | undefined) ?? createDemoSttAdapter();
   const adapters: Record<SttProviderId, SttAdapter> = {
@@ -1822,6 +1866,10 @@ export function createVoiceSessionDriver(
         activeAdapter?.abort?.();
         activeAdapter = null;
         deps.micLevel?.stop();
+        break;
+
+      case 'CANCEL_FLOW_PENDING':
+        flowAdapter.cancelPending();
         break;
 
       case 'SPEAK_TTS':
@@ -1982,14 +2030,21 @@ export function createVoiceSessionDriver(
   for (const adapter of Object.values(adapters)) {
     unsubscribes.push(
       adapter.onInterim((text) => {
-        if (adapter.id !== state.provider && adapter !== activeAdapter) return;
-        dispatch({ type: 'STT_INTERIM', text });
+        if (
+          adapter.id !== 'flowfield' &&
+          adapter.id !== state.provider &&
+          adapter !== activeAdapter
+        ) {
+          return;
+        }
+        dispatch({ type: 'STT_INTERIM', text, provider: adapter.id });
       }),
     );
     unsubscribes.push(
       adapter.onFinal((res) => {
         if (
           adapter.id !== 'demo' &&
+          adapter.id !== 'flowfield' &&
           adapter.id !== state.provider &&
           adapter !== activeAdapter
         ) {

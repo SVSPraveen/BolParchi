@@ -245,7 +245,6 @@ export function createTtsController(deps: TtsDeps = {}): TtsController {
       }, deadlockMs);
 
       try {
-        synth.cancel();
         synth.speak(utterance);
       } catch {
         finishActive(gen, 'error', voiceName, voiceLang);

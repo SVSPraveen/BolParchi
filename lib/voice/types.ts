@@ -235,7 +235,7 @@ export type SessionEvent =
   | { type: 'SET_SETTINGS'; settings: WorkerSettings }
   | { type: 'MIC_PRESSED'; provider?: SttProviderId; lang?: SttLang }
   | { type: 'MIC_RELEASED' }
-  | { type: 'STT_INTERIM'; text: string }
+  | { type: 'STT_INTERIM'; text: string; provider?: SttProviderId }
   | {
       type: 'STT_FINAL';
       text: string;
