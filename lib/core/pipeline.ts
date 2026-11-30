@@ -1,6 +1,5 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph/web';
 import { nowIST, toISTDateISO } from '@/lib/core/dates';
-import { getCanonicalNamesForTrade } from '@/lib/core/glossary';
 import { parseIntent } from '@/lib/core/intents';
 import { applySlipPatch } from '@/lib/core/patch';
 import { ClerkExtractionSchema } from '@/lib/core/schemas';
@@ -14,6 +13,7 @@ import {
 } from '@/lib/core/stage1-clean';
 import type { AlignedNumberSpan } from '@/lib/core/stage1-clean';
 import {
+  buildClerkUserPrompt,
   CLERK_SYSTEM_PROMPT,
   extractWithClerk,
   postProcessClerkOutput,
@@ -306,12 +306,7 @@ function buildClerkSubgraph(options: PipelineRunOptions) {
         };
       }
 
-      const canonicalNames = getCanonicalNamesForTrade(trade);
-      const baseUserPrompt = [
-        `Trade: ${trade}`,
-        `Canonical item names: ${canonicalNames.join(', ')}`,
-        `Transcript: ${cleaned.text}`,
-      ].join('\n');
+      const baseUserPrompt = buildClerkUserPrompt(cleaned, trade);
 
       const clerkStartedAtMs = Date.now();
       const res = await llmCall({
@@ -351,12 +346,7 @@ function buildClerkSubgraph(options: PipelineRunOptions) {
           totalBudgetMs - (Date.now() - (state.clerkStartedAtMs ?? Date.now()));
         if (remainingMs >= 300) {
           retried = true;
-          const canonicalNames = getCanonicalNamesForTrade(trade);
-          const baseUserPrompt = [
-            `Trade: ${trade}`,
-            `Canonical item names: ${canonicalNames.join(', ')}`,
-            `Transcript: ${cleaned.text}`,
-          ].join('\n');
+          const baseUserPrompt = buildClerkUserPrompt(cleaned, trade);
 
           res = await llmCall({
             system: CLERK_SYSTEM_PROMPT,
@@ -429,7 +419,14 @@ function buildClerkSubgraph(options: PipelineRunOptions) {
         ],
       };
     })
-    .addEdge(START, 'llmExtract')
+    .addConditionalEdges(
+      START,
+      () => (forceRules ? 'ruleExtract' : 'llmExtract'),
+      {
+        ruleExtract: 'ruleExtract',
+        llmExtract: 'llmExtract',
+      },
+    )
     .addEdge('llmExtract', 'zodValidate')
     .addConditionalEdges(
       'zodValidate',
@@ -1026,7 +1023,8 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
 
       const patchRes = applySlipPatch(currentSlip, parsedIntent, state.now);
       if (patchRes.ambiguousQuestion) {
-        const card = buildReceiptCard(currentSlip, state.now, state.settings);
+        const needsInputSlip: Slip = { ...currentSlip, status: 'needs_input' };
+        const card = buildReceiptCard(needsInputSlip, state.now, state.settings);
         const spoken = {
           display: patchRes.ambiguousQuestion.display,
           tts: patchRes.ambiguousQuestion.tts,
@@ -1035,12 +1033,15 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
           action: 'ask' as const,
           changedFields: [],
           verified: {
-            slip: { ...currentSlip, status: 'needs_input' },
+            slip: needsInputSlip,
             question: patchRes.ambiguousQuestion,
             flags: currentSlip.flags,
           },
           cardBuf: card,
           spokenBuf: spoken,
+          built: undefined,
+          waBuf: undefined,
+          reminderBuf: undefined,
           trace: [
             makeTrace(
               'patch',
@@ -1054,20 +1055,32 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
       }
 
       if (!patchRes.patched) {
+        const activeQuestion = state.verified?.question;
+        const isBlockingAsk = Boolean(
+          activeQuestion || currentSlip.status === 'needs_input',
+        );
+        const card =
+          isBlockingAsk || !state.built?.card
+            ? buildReceiptCard(currentSlip, state.now, state.settings)
+            : state.built.card;
         return {
-          action: 'unknown' as const,
+          action: (isBlockingAsk ? 'ask' : 'unknown') as VoiceActionResult['action'],
           changedFields: [],
-          spokenBuf: {
-            display: STRINGS.spoken.s10.display,
-            tts: STRINGS.spoken.s10.tts,
-          },
+          cardBuf: card,
+          spokenBuf:
+            isBlockingAsk && activeQuestion
+              ? { display: activeQuestion.display, tts: activeQuestion.tts }
+              : {
+                  display: STRINGS.spoken.s10.display,
+                  tts: STRINGS.spoken.s10.tts,
+                },
           trace: [
             makeTrace(
               'patch',
               'patch',
               started,
               `intent=${parsedIntent.intent}`,
-              'patched=false',
+              `patched=false, action=${isBlockingAsk ? 'ask' : 'unknown'}`,
             ),
           ],
         };
@@ -1127,6 +1140,9 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
         action: 'ask' as const,
         cardBuf: card,
         spokenBuf: spoken,
+        built: undefined,
+        waBuf: undefined,
+        reminderBuf: undefined,
         trace: [
           makeTrace(3, 'questionExit', started, `q=${question.type}`, 'action=ask'),
         ],
@@ -1185,6 +1201,9 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
       const started = performance.now();
       const q = state.verified?.question;
       const slip = state.verified?.slip;
+      const card =
+        state.built?.card ??
+        (slip ? buildReceiptCard(slip, state.now, state.settings) : undefined);
       const spoken: SpokenLines = q
         ? { display: q.display, tts: q.tts }
         : state.built?.spoken ??
@@ -1195,6 +1214,7 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
             : { display: STRINGS.spoken.s02.display, tts: STRINGS.spoken.s02.tts });
       return {
         action: 'repeat' as const,
+        ...(card ? { cardBuf: card } : {}),
         spokenBuf: spoken,
         trace: [
           makeTrace('intent', 'repeatExit', started, 'intent=repeat', 'action=repeat'),
@@ -1204,13 +1224,18 @@ export function createVoiceActionGraph(options: VoiceActionOptions = {}) {
     .addNode('unknownExit', (state) => {
       const started = performance.now();
       const q = state.verified?.question;
-      const isBlockingAsk = Boolean(q || state.verified?.slip.status === 'needs_input');
+      const slip = state.verified?.slip;
+      const isBlockingAsk = Boolean(q || slip?.status === 'needs_input');
+      const card =
+        state.built?.card ??
+        (slip ? buildReceiptCard(slip, state.now, state.settings) : undefined);
       const spoken: SpokenLines =
         isBlockingAsk && q
           ? { display: q.display, tts: q.tts }
           : { display: STRINGS.spoken.s10.display, tts: STRINGS.spoken.s10.tts };
       return {
         action: (isBlockingAsk ? 'ask' : 'unknown') as VoiceActionResult['action'],
+        ...(card ? { cardBuf: card } : {}),
         spokenBuf: spoken,
         trace: [
           makeTrace(
@@ -1299,6 +1324,9 @@ export async function runVoiceActionGraph(
     wasNeedsInput: state.verified?.slip.status === 'needs_input',
   });
 
+  const resolvedCard = final.cardBuf ?? final.built?.card;
+  const effectiveBuilt = final.action === 'ask' ? undefined : final.built;
+
   const nextState: PipelineState = {
     now: final.now,
     tz: final.tz,
@@ -1307,7 +1335,7 @@ export async function runVoiceActionGraph(
     ...(final.cleaned ? { cleaned: final.cleaned } : {}),
     ...(final.extracted ? { extracted: final.extracted } : {}),
     ...(final.verified ? { verified: final.verified } : {}),
-    ...(final.built ? { built: final.built } : {}),
+    ...(effectiveBuilt ? { built: effectiveBuilt } : {}),
     trace: final.trace,
   };
 
@@ -1318,16 +1346,16 @@ export async function runVoiceActionGraph(
     state: nextState,
     ...(final.verified?.slip ? { slip: final.verified.slip } : {}),
     ...(final.verified?.question ? { question: final.verified.question } : {}),
-    ...(final.built?.card ?? final.cardBuf ? { card: final.built?.card ?? final.cardBuf } : {}),
+    ...(resolvedCard ? { card: resolvedCard } : {}),
     spoken: final.spokenBuf ?? {
       display: STRINGS.spoken.s10.display,
       tts: STRINGS.spoken.s10.tts,
     },
-    ...(final.built ? { built: final.built } : {}),
-    ...(final.waBuf?.whatsappText ? { whatsappText: final.waBuf.whatsappText } : {}),
-    ...(final.waBuf?.whatsappLink ? { whatsappLink: final.waBuf.whatsappLink } : {}),
-    ...(final.reminderBuf ?? final.built?.reminder
-      ? { reminder: final.reminderBuf ?? final.built?.reminder }
+    ...(effectiveBuilt ? { built: effectiveBuilt } : {}),
+    ...(effectiveBuilt && final.waBuf?.whatsappText ? { whatsappText: final.waBuf.whatsappText } : {}),
+    ...(effectiveBuilt && final.waBuf?.whatsappLink ? { whatsappLink: final.waBuf.whatsappLink } : {}),
+    ...(effectiveBuilt && (final.reminderBuf ?? effectiveBuilt.reminder)
+      ? { reminder: final.reminderBuf ?? effectiveBuilt.reminder }
       : {}),
     trace: final.trace,
     engine: 'langgraph',
@@ -1362,23 +1390,50 @@ export async function runVoiceAction(
   ];
 
   if (intent.intent === 'confirm') {
-    if (!currentSlip || currentSlip.status === 'needs_input' || activeQuestion) {
-      const spoken = activeQuestion
-        ? { display: activeQuestion.display, tts: activeQuestion.tts }
-        : { display: STRINGS.spoken.s10.display, tts: STRINGS.spoken.s10.tts };
+    if (!currentSlip) {
+      const exitStarted = performance.now();
+      const spoken = { display: STRINGS.spoken.s10.display, tts: STRINGS.spoken.s10.tts };
+      trace = [
+        ...trace,
+        makeTrace('intent', 'unknownExit', exitStarted, 'intent=confirm', 'action=unknown'),
+      ];
       return {
-        action: 'ask',
+        action: 'unknown',
         intent,
         changedFields: [],
         state: { ...state, trace },
-        ...(currentSlip ? { slip: currentSlip } : {}),
-        ...(activeQuestion ? { question: activeQuestion } : {}),
         spoken,
         trace,
         engine: 'plain',
       };
     }
 
+    if (currentSlip.status === 'needs_input' || activeQuestion) {
+      const exitStarted = performance.now();
+      const card =
+        state.built?.card ?? buildReceiptCard(currentSlip, now, settings);
+      const spoken = activeQuestion
+        ? { display: activeQuestion.display, tts: activeQuestion.tts }
+        : { display: STRINGS.spoken.s10.display, tts: STRINGS.spoken.s10.tts };
+      trace = [
+        ...trace,
+        makeTrace('intent', 'askExit', exitStarted, 'intent=confirm', 'action=ask'),
+      ];
+      return {
+        action: 'ask',
+        intent,
+        changedFields: [],
+        state: { ...state, trace },
+        slip: currentSlip,
+        ...(activeQuestion ? { question: activeQuestion } : {}),
+        card,
+        spoken,
+        trace,
+        engine: 'plain',
+      };
+    }
+
+    const lockStarted = performance.now();
     const slipNo = resolveLockedSlipNo(currentSlip, now, settings, options.slipNo);
     const lockedSlip: Slip = {
       ...currentSlip,
@@ -1387,11 +1442,29 @@ export async function runVoiceAction(
       updatedAt: now,
       lockedAt: now,
     };
+    const lockTrace = makeTrace(
+      4,
+      'lock',
+      lockStarted,
+      `status=${currentSlip.status}`,
+      `status=confirmed, slipNo=${slipNo}`,
+    );
+
+    const waStarted = performance.now();
     const wa = buildWhatsAppMessage(lockedSlip, now, settings);
     const finalSlip: Slip = { ...lockedSlip, whatsappLink: wa.whatsappLink };
     const spoken = buildSentConfirmation(finalSlip, now, {
       ttsNumberWords: settings.ttsNumberWords,
     });
+    const waTrace = makeTrace(
+      4,
+      'sendWhatsApp',
+      waStarted,
+      `total=${finalSlip.total ?? 'null'}`,
+      `waLen=${wa.whatsappText.length}`,
+    );
+
+    const remStarted = performance.now();
     const reminder = buildReminder(finalSlip, settings);
     const card = buildReceiptCard(finalSlip, now, settings);
     const built: BuiltOutput = {
@@ -1401,12 +1474,15 @@ export async function runVoiceAction(
       whatsappLink: wa.whatsappLink,
       ...(reminder ? { reminder } : {}),
     };
-    trace = [
-      ...trace,
-      makeTrace(4, 'lock', started, `status=${currentSlip.status}`, `status=confirmed, slipNo=${slipNo}`),
-      makeTrace(4, 'sendWhatsApp', started, `total=${finalSlip.total ?? 'null'}`, `waLen=${wa.whatsappText.length}`),
-      makeTrace(4, 'saveReminder', started, `pending=${finalSlip.pending?.amount ?? 'null'}`, `reminder=${Boolean(reminder)}`),
-    ];
+    const remTrace = makeTrace(
+      4,
+      'saveReminder',
+      remStarted,
+      `pending=${finalSlip.pending?.amount ?? 'null'}`,
+      `reminder=${Boolean(reminder)}`,
+    );
+
+    trace = [...trace, lockTrace, waTrace, remTrace];
     const nextState: PipelineState = {
       ...state,
       now,
@@ -1433,13 +1509,17 @@ export async function runVoiceAction(
   }
 
   if (intent.intent === 'cancel') {
+    const cancelStarted = performance.now();
+    const card =
+      state.built?.card ??
+      (currentSlip ? buildReceiptCard(currentSlip, now, settings) : undefined);
     const spoken = {
       display: STRINGS.spoken.s11.display,
       tts: STRINGS.spoken.s11.tts,
     };
     trace = [
       ...trace,
-      makeTrace('intent', 'cancelExit', started, 'intent=cancel', 'action=cancel'),
+      makeTrace('intent', 'cancelExit', cancelStarted, 'intent=cancel', 'action=cancel'),
     ];
     return {
       action: 'cancel',
@@ -1447,6 +1527,8 @@ export async function runVoiceAction(
       changedFields: [],
       state: { ...state, trace },
       ...(currentSlip ? { slip: currentSlip } : {}),
+      ...(card ? { card } : {}),
+      ...(state.built ? { built: state.built } : {}),
       spoken,
       trace,
       engine: 'plain',
@@ -1454,6 +1536,10 @@ export async function runVoiceAction(
   }
 
   if (intent.intent === 'repeat') {
+    const repeatStarted = performance.now();
+    const card =
+      state.built?.card ??
+      (currentSlip ? buildReceiptCard(currentSlip, now, settings) : undefined);
     const spoken = activeQuestion
       ? { display: activeQuestion.display, tts: activeQuestion.tts }
       : state.built?.spoken ??
@@ -1464,7 +1550,7 @@ export async function runVoiceAction(
           : { display: STRINGS.spoken.s02.display, tts: STRINGS.spoken.s02.tts });
     trace = [
       ...trace,
-      makeTrace('intent', 'repeatExit', started, 'intent=repeat', 'action=repeat'),
+      makeTrace('intent', 'repeatExit', repeatStarted, 'intent=repeat', 'action=repeat'),
     ];
     return {
       action: 'repeat',
@@ -1473,6 +1559,8 @@ export async function runVoiceAction(
       state: { ...state, trace },
       ...(currentSlip ? { slip: currentSlip } : {}),
       ...(activeQuestion ? { question: activeQuestion } : {}),
+      ...(card ? { card } : {}),
+      ...(state.built ? { built: state.built } : {}),
       spoken,
       trace,
       engine: 'plain',
@@ -1480,9 +1568,13 @@ export async function runVoiceAction(
   }
 
   if (intent.intent === 'unknown' || !currentSlip) {
+    const exitStarted = performance.now();
     const isBlockingAsk = Boolean(
       activeQuestion || currentSlip?.status === 'needs_input',
     );
+    const card =
+      state.built?.card ??
+      (currentSlip ? buildReceiptCard(currentSlip, now, settings) : undefined);
     const spoken =
       isBlockingAsk && activeQuestion
         ? { display: activeQuestion.display, tts: activeQuestion.tts }
@@ -1496,7 +1588,7 @@ export async function runVoiceAction(
       makeTrace(
         'intent',
         isBlockingAsk ? 'askExit' : 'unknownExit',
-        started,
+        exitStarted,
         `intent=${intent.intent}`,
         `action=${action}`,
       ),
@@ -1508,6 +1600,8 @@ export async function runVoiceAction(
       state: { ...state, trace },
       ...(currentSlip ? { slip: currentSlip } : {}),
       ...(isBlockingAsk && activeQuestion ? { question: activeQuestion } : {}),
+      ...(card ? { card } : {}),
+      ...(!isBlockingAsk && state.built ? { built: state.built } : {}),
       spoken,
       trace,
       engine: 'plain',
@@ -1515,21 +1609,25 @@ export async function runVoiceAction(
   }
 
   const wasNeedsInput = currentSlip.status === 'needs_input';
+  const patchStarted = performance.now();
   const patchRes = applySlipPatch(currentSlip, intent, now);
   if (patchRes.ambiguousQuestion) {
-    const card = buildReceiptCard(currentSlip, now, settings);
+    const needsInputSlip: Slip = { ...currentSlip, status: 'needs_input' };
+    const card = buildReceiptCard(needsInputSlip, now, settings);
     const spoken = {
       display: patchRes.ambiguousQuestion.display,
       tts: patchRes.ambiguousQuestion.tts,
     };
     trace = [
       ...trace,
-      makeTrace('patch', 'ambiguousItem', started, `intent=${intent.intent}`, 'action=ask'),
+      makeTrace('patch', 'ambiguousItem', patchStarted, `intent=${intent.intent}`, 'action=ask'),
     ];
+    const { built: _staleBuilt, ...stateWithoutBuilt } = state;
+    void _staleBuilt;
     const nextState: PipelineState = {
-      ...state,
+      ...stateWithoutBuilt,
       verified: {
-        slip: { ...currentSlip, status: 'needs_input' },
+        slip: needsInputSlip,
         question: patchRes.ambiguousQuestion,
         flags: currentSlip.flags,
       },
@@ -1550,16 +1648,40 @@ export async function runVoiceAction(
   }
 
   if (!patchRes.patched) {
-    const spoken = {
-      display: STRINGS.spoken.s10.display,
-      tts: STRINGS.spoken.s10.tts,
-    };
+    const isBlockingAsk = Boolean(
+      activeQuestion || currentSlip.status === 'needs_input',
+    );
+    const card =
+      isBlockingAsk || !state.built?.card
+        ? buildReceiptCard(currentSlip, now, settings)
+        : state.built.card;
+    const spoken =
+      isBlockingAsk && activeQuestion
+        ? { display: activeQuestion.display, tts: activeQuestion.tts }
+        : {
+            display: STRINGS.spoken.s10.display,
+            tts: STRINGS.spoken.s10.tts,
+          };
+    const action: VoiceActionResult['action'] = isBlockingAsk ? 'ask' : 'unknown';
+    trace = [
+      ...trace,
+      makeTrace(
+        'patch',
+        'patch',
+        patchStarted,
+        `intent=${intent.intent}`,
+        `patched=false, action=${action}`,
+      ),
+    ];
     return {
-      action: 'unknown',
+      action,
       intent,
       changedFields: [],
       state: { ...state, trace },
       slip: currentSlip,
+      ...(isBlockingAsk && activeQuestion ? { question: activeQuestion } : {}),
+      card,
+      ...(!isBlockingAsk && state.built ? { built: state.built } : {}),
       spoken,
       trace,
       engine: 'plain',
@@ -1568,9 +1690,10 @@ export async function runVoiceAction(
 
   trace = [
     ...trace,
-    makeTrace('patch', intent.intent, started, `intent=${intent.intent}`, `changedCount=${patchRes.changedFields.length}`),
+    makeTrace('patch', intent.intent, patchStarted, `intent=${intent.intent}`, `changedCount=${patchRes.changedFields.length}`),
   ];
 
+  const verifyStarted = performance.now();
   const verified = verifySlip({
     existingSlip: patchRes.slip,
     cleaned: state.cleaned,
@@ -1583,13 +1706,14 @@ export async function runVoiceAction(
     makeTrace(
       3,
       'verifier',
-      started,
+      verifyStarted,
       `items=${verified.slip.items.length}`,
       `status=${verified.slip.status}, total=${verified.slip.total ?? 'null'}, q=${verified.question?.type ?? 'none'}`,
     ),
   ];
 
   if (verified.question) {
+    const exitStarted = performance.now();
     const card = buildReceiptCard(verified.slip, now, settings);
     const spoken = {
       display: verified.question.display,
@@ -1597,13 +1721,15 @@ export async function runVoiceAction(
     };
     trace = [
       ...trace,
-      makeTrace(3, 'questionExit', started, `q=${verified.question.type}`, 'action=ask'),
+      makeTrace(3, 'questionExit', exitStarted, `q=${verified.question.type}`, 'action=ask'),
     ];
+    const { built: _staleBuilt, ...stateWithoutBuilt } = state;
+    void _staleBuilt;
     return {
       action: 'ask',
       intent,
       changedFields: patchRes.changedFields,
-      state: { ...state, now, settings, verified, trace },
+      state: { ...stateWithoutBuilt, now, settings, verified, trace },
       slip: verified.slip,
       question: verified.question,
       card,
@@ -1613,13 +1739,14 @@ export async function runVoiceAction(
     };
   }
 
+  const buildStarted = performance.now();
   const built = buildStage4Output(verified.slip, now, {
     settings,
     isFix: !wasNeedsInput,
   });
   trace = [
     ...trace,
-    makeTrace(4, 'builder', started, `isFix=${!wasNeedsInput}, total=${verified.slip.total ?? 'null'}`, `waLen=${built.whatsappText.length}`),
+    makeTrace(4, 'builder', buildStarted, `isFix=${!wasNeedsInput}, total=${verified.slip.total ?? 'null'}`, `waLen=${built.whatsappText.length}`),
   ];
 
   return {

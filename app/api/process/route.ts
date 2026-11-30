@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { nowIST } from '@/lib/core/dates';
+import { nowIST, tryToISTDateISO } from '@/lib/core/dates';
 import { runPipeline, runPipelineGraph } from '@/lib/core/pipeline';
 import { TradeSchema } from '@/lib/core/schemas';
 import { DEFAULT_WORKER_SETTINGS } from '@/lib/core/stage4-build';
@@ -8,6 +8,9 @@ import { STRINGS } from '@/lib/i18n/strings';
 import { generateJSON, resolveLlmProvider } from '@/lib/llm';
 import type { LlmProvider } from '@/lib/llm';
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit';
+
+const ISO_TIMESTAMP_REGEX =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 
 const WorkerSettingsRequestSchema = z.object({
   workerName: z.string().trim().min(1).max(80).default(DEFAULT_WORKER_SETTINGS.workerName),
@@ -29,9 +32,12 @@ const ProcessRequestSchema = z.object({
     .trim()
     .min(10)
     .max(40)
-    .refine((val) => !Number.isNaN(Date.parse(val)), {
-      message: 'Invalid ISO timestamp',
-    })
+    .refine(
+      (val) => ISO_TIMESTAMP_REGEX.test(val) && tryToISTDateISO(val) !== null,
+      {
+        message: 'Invalid ISO timestamp',
+      },
+    )
     .optional(),
   mode: z.enum(['auto', 'rules']).optional(),
   engine: z.enum(['langgraph', 'plain']).optional(),
@@ -130,15 +136,23 @@ export async function POST(req: Request): Promise<NextResponse> {
   };
 
   if (data.engine === 'plain') {
-    const plainResult = await runPipeline(input, runOptions);
-    return NextResponse.json(plainResult, { status: 200 });
+    try {
+      const plainResult = await runPipeline(input, runOptions);
+      return NextResponse.json(plainResult, { status: 200 });
+    } catch {
+      return NextResponse.json({ error: 'processing_failed' }, { status: 500 });
+    }
   }
 
   try {
     const graphResult = await runPipelineGraph(input, runOptions);
     return NextResponse.json(graphResult, { status: 200 });
   } catch {
-    const fallbackResult = await runPipeline(input, runOptions);
-    return NextResponse.json(fallbackResult, { status: 200 });
+    try {
+      const fallbackResult = await runPipeline(input, runOptions);
+      return NextResponse.json(fallbackResult, { status: 200 });
+    } catch {
+      return NextResponse.json({ error: 'processing_failed' }, { status: 500 });
+    }
   }
 }

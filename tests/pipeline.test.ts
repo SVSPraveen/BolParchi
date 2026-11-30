@@ -404,5 +404,172 @@ describe('M3 LangGraph pipeline + subgraphs + runPipeline parity', () => {
     expect(blockedUnknownPlain.action).toBe('ask');
     expect(blockedUnknownGraph.spoken.display).toBe('MCB kitna likhu?');
     expect(blockedUnknownPlain.spoken.display).toBe('MCB kitna likhu?');
+
+    // 5. Transitioning from ready (built present) -> ask clears stale built & updates card in both engines
+    const magSlipGraph = await runVoiceActionGraph(base.state, 'Capacitor 4500 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const magSlipPlain = await runVoiceAction(base.state, 'Capacitor 4500 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(magSlipGraph.action).toBe('ask');
+    expect(magSlipPlain.action).toBe('ask');
+    expect(magSlipGraph.question?.type).toBe('magnitude_slip');
+    expect(magSlipPlain.question?.type).toBe('magnitude_slip');
+    expect(magSlipGraph.built).toBeUndefined();
+    expect(magSlipPlain.built).toBeUndefined();
+    expect(magSlipGraph.state.built).toBeUndefined();
+    expect(magSlipPlain.state.built).toBeUndefined();
+    expect(magSlipGraph.card?.canConfirm).toBe(false);
+    expect(magSlipPlain.card?.canConfirm).toBe(false);
+    expect(magSlipGraph.card?.hasBlockingFlags).toBe(true);
+    expect(magSlipGraph.card?.total).toBe(6200);
+    expect(magSlipPlain.card?.total).toBe(6200);
+
+    // 6. Unmatched fix while a blocking question is open preserves action='ask' and re-asks the question
+    const unmatchedAskGraph = await runVoiceActionGraph(askState.state, 'gas hata do', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const unmatchedAskPlain = await runVoiceAction(askState.state, 'gas hata do', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(unmatchedAskGraph.action).toBe('ask');
+    expect(unmatchedAskPlain.action).toBe('ask');
+    expect(unmatchedAskGraph.spoken.display).toBe('MCB kitna likhu?');
+    expect(unmatchedAskPlain.spoken.display).toBe('MCB kitna likhu?');
+
+    // 7. Confirm with no slip in state returns action='unknown' in both engines
+    const noSlipState = {
+      now: FIXED_NOW,
+      tz: 'Asia/Kolkata' as const,
+      input: { transcript: '', provider: 'demo', trade: 'ac' as const },
+      trace: [],
+    };
+    const noSlipConfirmGraph = await runVoiceActionGraph(noSlipState, 'haan bhejo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const noSlipConfirmPlain = await runVoiceAction(noSlipState, 'haan bhejo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(noSlipConfirmGraph.action).toBe('unknown');
+    expect(noSlipConfirmPlain.action).toBe('unknown');
+  });
+
+  it('routes directly to ruleExtract in rules mode without emitting llmExtract/zodValidate trace entries', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const res = await runPipelineGraph(
+      { transcript: g01.transcript!, provider: 'demo', trade: 'ac' },
+      { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' },
+    );
+    expect(res.usedFallback).toBe(true);
+    expect(res.slip?.total).toBe(2150);
+    const stage2Nodes = res.trace.filter((t) => t.stage === 2).map((t) => t.node);
+    expect(stage2Nodes).toEqual(['ruleExtract']);
+  });
+
+  it('supports multi-turn ready -> ask -> answer -> confirm, ambiguous item ask, and concurrent offline runs', async () => {
+    const g01 = goldenCases.cases.find((c) => c.id === 'G01')!;
+    const base = await runPipelineGraph(
+      { transcript: g01.transcript!, provider: 'demo', trade: 'ac' },
+      { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' },
+    );
+
+    // 1. Multi-turn: ready -> pending_gt_total ask -> answer "500" -> confirm
+    const askPendingGraph = await runVoiceActionGraph(base.state, 'Baaki 5000 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const askPendingPlain = await runVoiceAction(base.state, 'Baaki 5000 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(askPendingGraph.action).toBe('ask');
+    expect(askPendingPlain.action).toBe('ask');
+    expect(askPendingGraph.question?.type).toBe('pending_gt_total');
+    expect(askPendingGraph.built).toBeUndefined();
+    expect(askPendingGraph.card?.canConfirm).toBe(false);
+    expect(askPendingPlain.card?.canConfirm).toBe(false);
+
+    const recoveredGraph = await runVoiceActionGraph(askPendingGraph.state, '500', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const recoveredPlain = await runVoiceAction(askPendingPlain.state, '500', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(recoveredGraph.action).toBe('patched');
+    expect(recoveredPlain.action).toBe('patched');
+    expect(recoveredGraph.slip?.pending?.amount).toBe(500);
+    expect(recoveredGraph.slip?.paid).toBe(1650);
+    expect(recoveredGraph.card?.canConfirm).toBe(true);
+    expect(recoveredGraph.spoken.display).toBe(g01.expect!.spokenCheck);
+    expect(recoveredPlain.spoken.display).toBe(g01.expect!.spokenCheck);
+
+    // 2. Ambiguous item clears stale built and sets action='ask' in both engines
+    const twoPipes = await runPipelineGraph(
+      { transcript: 'Sharma ji copper pipe 300 drain pipe 200', provider: 'demo', trade: 'ac' },
+      {
+        now: FIXED_NOW,
+        settings: SETTINGS,
+        generateJSONFn: mockOk(
+          makeFixture({
+            customerName: 'Sharma ji',
+            items: [
+              { name: 'Copper Pipe', kind: 'part', qty: 1, amount: 300, sourceText: 'copper pipe 300' },
+              { name: 'Drain Pipe', kind: 'part', qty: 1, amount: 200, sourceText: 'drain pipe 200' },
+            ],
+          }),
+        ),
+      },
+    );
+    const ambigGraph = await runVoiceActionGraph(twoPipes.state, 'pipe 500 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    const ambigPlain = await runVoiceAction(twoPipes.state, 'pipe 500 karo', {
+      now: FIXED_NOW,
+      settings: SETTINGS,
+    });
+    expect(ambigGraph.action).toBe('ask');
+    expect(ambigPlain.action).toBe('ask');
+    expect(ambigGraph.question?.type).toBe('ambiguous_item');
+    expect(ambigPlain.question?.type).toBe('ambiguous_item');
+    expect(ambigGraph.built).toBeUndefined();
+    expect(ambigPlain.built).toBeUndefined();
+    expect(ambigGraph.card?.canConfirm).toBe(false);
+    expect(ambigPlain.card?.canConfirm).toBe(false);
+
+    // 3. Concurrent runs across golden cases in offline rules mode have zero state cross-talk
+    const ruleGoldenIds = ['G01', 'G02', 'G10', 'G14'];
+    const concurrent = await Promise.all(
+      ruleGoldenIds.map(async (id) => {
+        const c = goldenCases.cases.find((x) => x.id === id)!;
+        const [lg, pl] = await Promise.all([
+          runPipelineGraph(
+            { transcript: c.transcript!, provider: 'demo', trade: c.trade as Trade },
+            { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' },
+          ),
+          runPipeline(
+            { transcript: c.transcript!, provider: 'demo', trade: c.trade as Trade },
+            { now: FIXED_NOW, settings: SETTINGS, mode: 'rules' },
+          ),
+        ]);
+        return { c, lg, pl };
+      }),
+    );
+    for (const { c, lg, pl } of concurrent) {
+      expect(lg.exit).toBe('ready');
+      expect(pl.exit).toBe('ready');
+      expect(lg.slip?.total).toBe(c.expect!.total);
+      expect(pl.slip?.total).toBe(c.expect!.total);
+      expect(pl.spoken).toEqual(lg.spoken);
+    }
   });
 });

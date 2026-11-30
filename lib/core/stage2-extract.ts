@@ -55,6 +55,18 @@ export interface Stage2ExtractOptions {
   generateJSONFn?: GenerateJSONFn;
 }
 
+export function buildClerkUserPrompt(
+  cleaned: Pick<CleanedTranscript, 'text'>,
+  trade: Trade,
+): string {
+  const canonicalNames = getCanonicalNamesForTrade(trade);
+  return [
+    `Trade: ${trade}`,
+    `Canonical item names: ${canonicalNames.join(', ')}`,
+    `Transcript: ${cleaned.text}`,
+  ].join('\n');
+}
+
 function canonicalizeClerkItem(
   rawName: string,
   rawKind: ItemKind,
@@ -273,12 +285,7 @@ export async function extractWithClerk(
   const totalBudgetMs = options.timeoutMs ?? 3500;
   const llmCall = options.generateJSONFn ?? generateJSON;
 
-  const canonicalNames = getCanonicalNamesForTrade(trade);
-  const baseUserPrompt = [
-    `Trade: ${trade}`,
-    `Canonical item names: ${canonicalNames.join(', ')}`,
-    `Transcript: ${cleaned.text}`,
-  ].join('\n');
+  const baseUserPrompt = buildClerkUserPrompt(cleaned, trade);
 
   const startedAt = Date.now();
   let res = await llmCall({

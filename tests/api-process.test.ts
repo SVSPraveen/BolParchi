@@ -63,6 +63,15 @@ describe('/api/process route', () => {
       }),
     );
     expect(badNow.status).toBe(400);
+
+    const weirdYearNow = await POST(
+      new Request('http://localhost/api/process', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.1' },
+        body: JSON.stringify({ transcript: 'Sharma ji AC 500', now: '+010000-01-01' }),
+      }),
+    );
+    expect(weirdYearNow.status).toBe(400);
   });
 
   it('returns full PipelineResult with 4-stage trace for hero transcript and never logs PII or secrets', async () => {
