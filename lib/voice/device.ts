@@ -40,6 +40,12 @@ export function vibratePattern(pattern: number | number[]): boolean {
   if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
     return false;
   }
+  const userActivation = (
+    navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }
+  ).userActivation;
+  if (userActivation && !userActivation.hasBeenActive) {
+    return false;
+  }
   try {
     return Boolean(navigator.vibrate(pattern));
   } catch {
@@ -50,6 +56,22 @@ export function vibratePattern(pattern: number | number[]): boolean {
 export function triggerHaptic(kind: 'start' | 'stop' | 'error'): boolean {
   const pattern = HAPTIC_PATTERNS[kind];
   return vibratePattern(Array.isArray(pattern) ? [...pattern] : pattern);
+}
+
+export function openWhatsAppUrl(url: string): boolean {
+  if (typeof window === 'undefined') return false;
+  // Do not pass 'noopener' in windowFeatures because HTML spec requires window.open
+  // to return null when noopener is set, which breaks popup-blocker detection.
+  const opened = window.open(url, '_blank');
+  if (opened) {
+    try {
+      opened.opener = null;
+    } catch {
+      // ignore cross-origin opener assignment restrictions
+    }
+    return true;
+  }
+  return false;
 }
 
 export function createWakeLockController(): WakeLockController {

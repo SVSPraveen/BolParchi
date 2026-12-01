@@ -1,10 +1,17 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { nowIST } from '@/lib/core/dates';
+import { formatINR } from '@/lib/core/numbers';
 import { parseIntent } from '@/lib/core/intents';
+import {
+  buildParchiPassUrl,
+  buildUpiPaymentLink,
+  buildWarrantyIcs,
+  renderParchiPngBlob,
+} from '@/lib/core/parchi-pass';
 import { applySlipPatch } from '@/lib/core/patch';
 import { shouldShowDetailAnswerInput, verifySlip } from '@/lib/core/stage3-verify';
 import {
@@ -15,6 +22,7 @@ import {
 } from '@/lib/core/stage4-build';
 import {
   allocateNextSlipNoInDb,
+  deleteDraftJobInDb,
   getAudioRecordFromDb,
   getBrowserDb,
   getJobAsSlipByIdFromDb,
@@ -30,9 +38,14 @@ import {
   type AppSettings,
   type SavedSlipRecord,
 } from '@/lib/store/local-store';
+import { runClientPipeline } from '@/lib/voice/client-pipeline';
+import { openWhatsAppUrl } from '@/lib/voice/device';
+import { transcribeAudioViaApi } from '@/lib/voice/transcribe-client';
 import { createTtsController } from '@/lib/voice/tts';
+import type { SttLang } from '@/lib/voice/types';
 import { AmberQuestion } from '@/components/AmberQuestion';
 import { AnswerChips } from '@/components/AnswerChips';
+import { CalendarSvg, ShareSvg, ShieldCheckSvg } from '@/components/Icons';
 import { ReceiptCard } from '@/components/ReceiptCard';
 import { Toast } from '@/components/Toast';
 
@@ -50,6 +63,7 @@ export default function SlipDetailPage() {
     return paramId;
   })();
 
+  const router = useRouter();
   const store = useMemo(() => getBrowserLocalStore(), []);
   const db = useMemo(() => getBrowserDb(), []);
 
@@ -58,6 +72,8 @@ export default function SlipDetailPage() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [processingDraft, setProcessingDraft] = useState(false);
   const [playingAudio, setPlayingAudio] = useState(false);
   const [whatsappPopupBlocked, setWhatsappPopupBlocked] = useState(false);
   const [answerDraft, setAnswerDraft] = useState('');
@@ -151,6 +167,61 @@ export default function SlipDetailPage() {
       setToast(STRINGS.spike.copyFailed);
       setTimeout(() => setToast(null), 2500);
     }
+  };
+
+  const handleShareImage = async () => {
+    if (!record) return;
+    const blob = await renderParchiPngBlob(record.slip, settings);
+    if (!blob) return;
+    const fileName = `${record.slip.slipNo ?? record.id}.png`;
+    try {
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `${STRINGS.app.name} · ${record.slip.slipNo ?? ''}`,
+        });
+        return;
+      }
+    } catch {
+      // fall through to PNG download
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setToast(STRINGS.pass.shareCardDownloaded);
+    setTimeout(() => setToast(null), 2500);
+  };
+
+  const handleDownloadIcs = () => {
+    if (!record?.slip.warranty?.endDate) return;
+    const slipNo = record.slip.slipNo ?? settings.nextSlipNo;
+    const ics = buildWarrantyIcs({
+      slipNo,
+      businessName: settings.businessName,
+      customerName: record.slip.customer.name || STRINGS.spoken.defaultCustomer,
+      endDate: record.slip.warranty.endDate,
+      scope: record.slip.warranty.scope,
+    });
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `BolParchi-${slipNo}-warranty.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const toggleAudio = () => {
@@ -291,8 +362,8 @@ export default function SlipDetailPage() {
 
     // Open WhatsApp synchronously inside the user tap gesture before any await
     if (typeof window !== 'undefined') {
-      const opened = window.open(nextWa.whatsappLink, '_blank', 'noopener,noreferrer');
-      setWhatsappPopupBlocked(opened === null);
+      const opened = openWhatsAppUrl(nextWa.whatsappLink);
+      setWhatsappPopupBlocked(!opened);
     }
 
     setRecord({
@@ -339,6 +410,122 @@ export default function SlipDetailPage() {
     setSettings((prev) => ({ ...prev, nextSlipNo: nextPeeked }));
   };
 
+  const handleProcessDraft = async () => {
+    if (!record || processingDraft) return;
+    setProcessingDraft(true);
+    setErrorToast(null);
+    try {
+      const now = nowIST();
+      const audioId = record.audioId ?? record.slip.audioId;
+      let transcript = (record.transcript || record.slip.transcript.raw || '').trim();
+      const lang = (record.slip.transcript.lang as SttLang | undefined) ?? settings.preferredLang;
+
+      if (!transcript && audioId) {
+        const audioRec = await getAudioRecordFromDb(db, audioId);
+        if (audioRec?.blob && audioRec.blob.size > 0) {
+          const transcribed = await transcribeAudioViaApi(
+            audioRec.blob,
+            audioRec.mimeType,
+            lang,
+            { trade: record.slip.trade },
+          ).catch(() => null);
+          if (transcribed && transcribed.trim()) {
+            transcript = transcribed.trim();
+          }
+        }
+      }
+
+      if (!transcript) {
+        setErrorToast(STRINGS.slipDetail.noTranscriptToProcess);
+        return;
+      }
+
+      const result = await runClientPipeline(
+        {
+          transcript,
+          provider: record.slip.transcript.provider || 'draft',
+          lang,
+          trade: record.slip.trade,
+          ...(audioId ? { audioId } : {}),
+        },
+        { now, settings },
+      );
+
+      if (result.exit === 'needs_repeat' || !result.slip) {
+        setErrorToast(result.spoken.display);
+        return;
+      }
+
+      const nextStatus = result.question ? ('needs_input' as const) : ('confirmed' as const);
+      const nextSlip = {
+        ...result.slip,
+        id: record.id,
+        status: nextStatus,
+        sync: 'synced' as const,
+        createdAt: record.createdAt ?? record.slip.createdAt ?? now,
+        updatedAt: now,
+        ...(audioId ? { audioId } : {}),
+      };
+      const nextBuilt = result.question
+        ? undefined
+        : (result.built ?? buildStage4Output(nextSlip, now, { settings }));
+      const nextReminder = nextBuilt?.reminder
+        ? { ...nextBuilt.reminder, slipId: record.id }
+        : undefined;
+      const normalizedBuilt = nextBuilt
+        ? { ...nextBuilt, ...(nextReminder ? { reminder: nextReminder } : {}) }
+        : undefined;
+
+      const existingJob = await db.jobs.get(record.id);
+      await db.jobs.put({
+        id: record.id,
+        ...(existingJob?.sessionId ?? record.sessionId
+          ? { sessionId: existingJob?.sessionId ?? record.sessionId }
+          : {}),
+        status: nextStatus,
+        sync: 'synced',
+        trade: nextSlip.trade,
+        transcript,
+        provider: nextSlip.transcript.provider,
+        lang,
+        ...(audioId ? { audioId } : {}),
+        ...(record.audioDataUrl ? { audioDataUrl: record.audioDataUrl } : {}),
+        slip: nextSlip,
+        ...(normalizedBuilt ? { built: normalizedBuilt } : {}),
+        ...(nextReminder ? { reminder: nextReminder } : {}),
+        createdAt: existingJob?.createdAt ?? record.createdAt ?? now,
+        updatedAt: now,
+      });
+
+      const outboxItems = await db.outbox.list();
+      for (const item of outboxItems) {
+        if (item.jobId === record.id && item.id !== undefined) {
+          await db.outbox.delete(item.id);
+        }
+      }
+
+      setRecord({
+        ...record,
+        transcript,
+        slip: nextSlip,
+        built: normalizedBuilt,
+        reminder: nextReminder,
+        sync: 'synced',
+        savedAt: now,
+      });
+    } catch {
+      setErrorToast(STRINGS.slipDetail.processFailed);
+    } finally {
+      setProcessingDraft(false);
+    }
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!record || processingDraft) return;
+    await deleteDraftJobInDb(db, record.id);
+    router.push('/');
+  };
+
   const isUnparsedDraft =
     Boolean(record) &&
     record!.slip.status === 'draft' &&
@@ -359,6 +546,7 @@ export default function SlipDetailPage() {
       </header>
 
       {toast ? <Toast message={toast} tone="success" /> : null}
+      {errorToast ? <Toast message={errorToast} tone="error" /> : null}
 
       {!loaded ? null : !record || !card || !waPayload ? (
         <section className="parchi-card p-4">
@@ -377,20 +565,42 @@ export default function SlipDetailPage() {
             </p>
           </section>
 
-          {audioUrl ? (
-            <div className="mt-auto flex flex-col gap-2.5 pt-3">
+          <div className="mt-auto flex flex-col gap-2.5 pt-3">
+            <button
+              type="button"
+              data-testid="process-draft-btn"
+              disabled={processingDraft}
+              onClick={() => void handleProcessDraft()}
+              className="flex min-h-[64px] w-full cursor-pointer items-center justify-center rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm disabled:opacity-60"
+            >
+              {processingDraft
+                ? STRINGS.slipDetail.processingDraft
+                : STRINGS.slipDetail.processDraft}
+            </button>
+
+            {audioUrl ? (
               <button
                 type="button"
                 data-testid="play-stored-audio-btn"
                 onClick={toggleAudio}
-                className="flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E]"
+                className="flex min-h-[56px] w-full cursor-pointer items-center justify-center rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E]"
               >
                 {playingAudio
                   ? STRINGS.slipDetail.stopAudio
                   : STRINGS.slipDetail.playAudio}
               </button>
-            </div>
-          ) : null}
+            ) : null}
+
+            <button
+              type="button"
+              data-testid="delete-draft-btn"
+              disabled={processingDraft}
+              onClick={() => void handleDeleteDraft()}
+              className="flex min-h-[56px] w-full cursor-pointer items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-5 text-base font-extrabold text-[#B3121F] disabled:opacity-60"
+            >
+              {STRINGS.slipDetail.deleteDraft}
+            </button>
+          </div>
         </>
       ) : (
         <>
@@ -524,6 +734,59 @@ export default function SlipDetailPage() {
               >
                 {STRINGS.slipDetail.remindCustomer}
               </a>
+            ) : null}
+
+            {record.slip.pending?.amount && record.slip.pending.amount > 0 ? (() => {
+              const upiUrl = buildUpiPaymentLink({
+                upiId: settings.workerUpiId,
+                payeeName: settings.businessName,
+                amount: record.slip.pending.amount,
+                slipNo: record.slip.slipNo ?? settings.nextSlipNo,
+              });
+              return upiUrl ? (
+                <a
+                  href={upiUrl}
+                  data-testid="detail-upi-pay-link"
+                  className="flex min-h-[56px] w-full items-center justify-center rounded-xl border-2 border-[#0B7A4B] bg-white px-5 text-base font-extrabold text-[#0B7A4B]"
+                >
+                  {STRINGS.pass.upiPayBtn.replace(
+                    '{amount}',
+                    formatINR(record.slip.pending.amount),
+                  )}
+                </a>
+              ) : null;
+            })() : null}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="detail-share-image-btn"
+                onClick={() => void handleShareImage()}
+                className="flex min-h-[56px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-[#14329E] bg-white px-3 text-sm font-extrabold text-[#14329E]"
+              >
+                <ShareSvg className="h-5 w-5 shrink-0" />
+                <span>{STRINGS.pass.shareCardBtn}</span>
+              </button>
+              <Link
+                href={buildParchiPassUrl('', record.slip, settings)}
+                data-testid="detail-digital-pass-link"
+                className="flex min-h-[56px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B7A4B] bg-[#FFF2A8] px-3 text-sm font-extrabold text-[#14329E]"
+              >
+                <ShieldCheckSvg className="h-5 w-5 shrink-0 text-[#0B7A4B]" />
+                <span>{STRINGS.pass.digitalPassBtn}</span>
+              </Link>
+            </div>
+
+            {record.slip.warranty?.endDate ? (
+              <button
+                type="button"
+                data-testid="detail-warranty-ics-btn"
+                onClick={handleDownloadIcs}
+                className="flex min-h-[56px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E]"
+              >
+                <CalendarSvg className="h-5 w-5 shrink-0" />
+                <span>{STRINGS.pass.calendarBtn}</span>
+              </button>
             ) : null}
 
             {audioUrl ? (

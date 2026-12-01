@@ -4,12 +4,29 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { formatDueDayForSpeech, nowIST } from '@/lib/core/dates';
 import { formatINR } from '@/lib/core/numbers';
+import {
+  buildParchiPassUrl,
+  renderParchiPngBlob,
+} from '@/lib/core/parchi-pass';
 import { STRINGS } from '@/lib/i18n/strings';
+import { SUPPORTED_STT_LANGS } from '@/lib/store/local-store';
 import { useVoiceSession } from '@/lib/voice/use-voice-session';
 import { AmberQuestion } from '@/components/AmberQuestion';
 import { AnswerChips } from '@/components/AnswerChips';
 import { DemoChips } from '@/components/DemoChips';
 import { DueBanner } from '@/components/DueBanner';
+import {
+  CheckSvg,
+  ChevronRightSvg,
+  KeyboardSvg,
+  MicSvg,
+  SendSvg,
+  SettingsSvg,
+  ShareSvg,
+  ShieldCheckSvg,
+  SparkMicSvg,
+  VolumeSvg,
+} from '@/components/Icons';
 import { MicButton, type MicButtonVisualMode } from '@/components/MicButton';
 import { OfflinePill } from '@/components/OfflinePill';
 import { ReceiptCard } from '@/components/ReceiptCard';
@@ -31,12 +48,15 @@ function readDebugQueryParam(): boolean {
 export function BolParchiApp() {
   const {
     session,
+    activeJobId,
     settings,
     slips,
     reminders,
     dueReminders,
     todayStats,
     pendingSummary,
+    khataMatch,
+    autoTradeNotice,
     syncToast,
     dismissSyncToast,
     listeningSeconds,
@@ -51,9 +71,11 @@ export function BolParchiApp() {
     startFix,
     cancelSession,
     repeatSpoken,
+    speakDailyBriefing,
     selectChip,
     triggerDemoCase,
     switchInputMode,
+    switchLang,
     cancelFlowPending,
     submitFlowNow,
     openWhatsAppFallback,
@@ -111,6 +133,40 @@ export function BolParchiApp() {
     }
   }, []);
 
+  const handleShareSlipImage = useCallback(async () => {
+    if (!session.slip) return;
+    const blob = await renderParchiPngBlob(session.slip, settings);
+    if (!blob) return;
+    const fileName = `${session.slip.slipNo ?? 'BolParchi'}.png`;
+    try {
+      const file = new File([blob], fileName, { type: 'image/png' });
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `${STRINGS.app.name} · ${session.slip.slipNo ?? ''}`,
+        });
+        return;
+      }
+    } catch {
+      // Fall back cleanly to PNG download if share sheet cancelled or unavailable
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setCopiedMsg(STRINGS.pass.shareCardDownloaded);
+    setTimeout(() => setCopiedMsg(null), 2500);
+  }, [session.slip, settings]);
+
   const isHomePhase =
     session.status === 'idle' || session.status === 'offline_saved';
   const isListeningPhase =
@@ -131,6 +187,15 @@ export function BolParchiApp() {
   const micVisualMode: MicButtonVisualMode = session.micActive
     ? 'listening'
     : 'idle';
+
+  const autoTradeBadge = autoTradeNotice ? (
+    <p
+      data-testid="auto-trade-notice"
+      className="w-fit rounded-full border border-[#14329E] bg-[#FFF2A8] px-3 py-1 text-sm font-extrabold text-[#14329E]"
+    >
+      {autoTradeNotice}
+    </p>
+  ) : null;
 
   const sentReminderNote = (() => {
     if (session.lastReminder && session.lastReminder.amount > 0) {
@@ -201,9 +266,9 @@ export function BolParchiApp() {
           <Link
             href="/settings"
             aria-label={STRINGS.home.settingsAria}
-            className="flex min-h-[56px] min-w-[56px] items-center justify-center rounded-xl border-2 border-[#14329E] bg-white text-[22px] font-bold text-[#14329E] active:bg-[#FFF2A8]"
+            className="flex min-h-[56px] min-w-[56px] cursor-pointer items-center justify-center rounded-xl border-2 border-[#14329E] bg-white text-[#14329E] transition-colors hover:bg-[#FFF2A8] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#14329E]/25 active:bg-[#FFF2A8]"
           >
-            ⚙
+            <SettingsSvg className="h-6 w-6" />
           </Link>
         </div>
       </header>
@@ -234,20 +299,64 @@ export function BolParchiApp() {
 
       {/* HOME CONTENT */}
       {isHomePhase ? (
-        <div className="flex flex-col gap-4">
-          <section className="flex items-center justify-between gap-2 rounded-xl border-2 border-[#14329E] bg-white p-3.5 shadow-sm">
-            <p className="tabular-nums text-[22px] font-extrabold text-[#14329E]">
-              {STRINGS.home.todaySummary
-                .replace('{total}', formatINR(todayStats.totalAmount))
-                .replace('{count}', String(todayStats.slipCount))}
-            </p>
-            <Link
-              href="/impact"
-              data-testid="home-impact-link"
-              className="flex min-h-[56px] shrink-0 items-center justify-center rounded-xl border-2 border-[#14329E] bg-[#FFF2A8] px-3.5 text-sm font-extrabold text-[#14329E] active:bg-[#FFC53D]"
+        <div className="flex flex-col gap-3.5">
+          <section className="flex flex-col gap-2.5 rounded-xl border-2 border-[#14329E] bg-white p-3.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <p className="tabular-nums text-[21px] font-extrabold text-[#14329E]">
+                {STRINGS.home.todaySummary
+                  .replace('{total}', formatINR(todayStats.totalAmount))
+                  .replace('{count}', String(todayStats.slipCount))}
+              </p>
+              <Link
+                href="/impact"
+                data-testid="home-impact-link"
+                className="flex min-h-[56px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl border-2 border-[#14329E] bg-[#FFF2A8] px-3.5 text-sm font-extrabold text-[#14329E] transition-colors hover:bg-[#FFC53D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#14329E]/25"
+              >
+                <span>{STRINGS.home.impactLink.replace(' ▸', '')}</span>
+                <ChevronRightSvg className="h-4 w-4" />
+              </Link>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E7EB] pt-2">
+              <button
+                type="button"
+                data-testid="home-briefing-btn"
+                aria-label={STRINGS.home.briefingAria}
+                onClick={speakDailyBriefing}
+                className="inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#14329E] bg-[#EEF1F7] px-3 text-sm font-bold text-[#14329E] transition-colors hover:bg-[#FFF2A8]"
+              >
+                <VolumeSvg className="h-4 w-4 shrink-0" />
+                <span>{STRINGS.home.briefingBtn}</span>
+              </button>
+              <span className="text-sm font-extrabold uppercase tracking-wide text-[#475569]">
+                {`${STRINGS.home.langLabel}: ${STRINGS.languages[settings.preferredLang].short}`}
+              </span>
+            </div>
+            <div
+              role="group"
+              aria-label={STRINGS.settings.preferredLang}
+              className="grid grid-cols-5 gap-1.5"
             >
-              {STRINGS.home.impactLink}
-            </Link>
+              {SUPPORTED_STT_LANGS.map((code) => {
+                const active = settings.preferredLang === code;
+                const info = STRINGS.languages[code];
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    data-testid={`lang-pill-${code}`}
+                    onClick={() => switchLang(code)}
+                    title={info.name}
+                    className={`min-h-[48px] w-full cursor-pointer rounded-lg border px-1.5 text-sm font-extrabold transition-colors ${
+                      active
+                        ? 'border-[#14329E] bg-[#14329E] text-white'
+                        : 'border-[#9AA3B5] bg-[#EEF1F7] text-[#14329E] hover:bg-[#FFF2A8]'
+                    }`}
+                  >
+                    {info.short}
+                  </button>
+                );
+              })}
+            </div>
           </section>
 
           <DueBanner
@@ -279,7 +388,17 @@ export function BolParchiApp() {
             </div>
           ) : null}
 
-          <SlipList slips={slips} onReadSlip={readSavedSlip} />
+          <SlipList
+            slips={slips}
+            activeJobId={
+              session.status !== 'idle' &&
+              session.status !== 'sent' &&
+              session.status !== 'offline_saved'
+                ? activeJobId
+                : null
+            }
+            onReadSlip={readSavedSlip}
+          />
         </div>
       ) : null}
 
@@ -291,9 +410,16 @@ export function BolParchiApp() {
         >
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-[24px] font-extrabold text-[#14329E]">
-                {STRINGS.listening.heading}
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[24px] font-extrabold text-[#14329E]">
+                  {STRINGS.listening.heading}
+                </h2>
+                <span className="rounded-full border border-[#14329E] bg-[#FFF2A8] px-2.5 py-0.5 text-sm font-extrabold text-[#14329E]">
+                  {session.provider === 'recorded'
+                    ? `${STRINGS.mic.whisperHd} · ${STRINGS.languages[session.lang].short}`
+                    : `${STRINGS.mic.webspeechLabel} · ${STRINGS.languages[session.lang].short}`}
+                </span>
+              </div>
               <p className="tabular-nums text-sm font-bold text-[#B3121F]">
                 {STRINGS.listening.timerLabel
                   .replace('{sec}', String(listeningSeconds))
@@ -303,7 +429,7 @@ export function BolParchiApp() {
             <button
               type="button"
               onClick={cancelSession}
-              className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-base font-extrabold text-[#B3121F]"
+              className="flex min-h-[56px] cursor-pointer items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-base font-extrabold text-[#B3121F]"
             >
               {STRINGS.listening.cancel}
             </button>
@@ -347,9 +473,11 @@ export function BolParchiApp() {
       {isAskingPhase && session.question && session.card ? (
         <section
           data-testid="asking-screen"
-          className="flex flex-1 flex-col gap-4"
+          className="flex flex-1 flex-col gap-3"
         >
           <AmberQuestion question={session.question} onReplay={repeatSpoken} />
+
+          {autoTradeBadge}
 
           <ReceiptCard
             card={session.card}
@@ -364,6 +492,12 @@ export function BolParchiApp() {
             onSkip={cancelSession}
             showSkip={true}
           />
+
+          {session.interimText.trim() ? (
+            <div className="rounded-xl border-2 border-[#14329E] bg-white px-3.5 py-2 shadow-xs">
+              <TranscriptHighlight text={session.interimText} />
+            </div>
+          ) : null}
 
           {session.autoMicBlocked ? (
             <Toast message={STRINGS.voice.autoMicBlockedHint} tone="info" />
@@ -381,25 +515,68 @@ export function BolParchiApp() {
             <button
               type="button"
               onClick={repeatSpoken}
-              className="flex min-h-[56px] items-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E]"
+              className="flex min-h-[56px] cursor-pointer items-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E] transition-colors hover:bg-[#FFF2A8]"
             >
-              <span aria-hidden="true">🔊</span>
+              <VolumeSvg className="h-5 w-5 shrink-0" />
               <span>{STRINGS.slip.replayCheck}</span>
             </button>
             <button
               type="button"
               onClick={() => setTraceOpen(true)}
-              className="flex min-h-[56px] items-center rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E]"
+              className="flex min-h-[56px] cursor-pointer items-center rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E] transition-colors hover:bg-[#FFF2A8]"
             >
               {STRINGS.demo.traceButton}
             </button>
           </div>
+
+          {autoTradeBadge}
 
           <ReceiptCard
             card={session.card}
             slip={session.slip}
             isConfirming={session.status === 'confirming'}
           />
+
+          {khataMatch ? (
+            <div
+              data-testid="khata-memory-card"
+              className="flex flex-col gap-1.5 rounded-xl border-2 border-[#14329E] bg-white px-3.5 py-2.5 shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-extrabold uppercase tracking-wide text-[#14329E]">
+                  {`${STRINGS.khata.title} · ${STRINGS.khata.visitsLabel.replace('{count}', String(khataMatch.visitCount))}`}
+                </span>
+                {khataMatch.lastVisitLabel ? (
+                  <span className="text-sm font-bold text-[#475569]">
+                    {STRINGS.khata.lastVisitLabel.replace('{date}', khataMatch.lastVisitLabel)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#14329E]">
+                {khataMatch.priorPendingAmount > 0 ? (
+                  <span className="rounded-full border border-[#B3121F] bg-[#FFF2A8] px-2.5 py-0.5 font-extrabold text-[#B3121F]">
+                    {STRINGS.khata.priorPendingLabel.replace(
+                      '{amount}',
+                      formatINR(khataMatch.priorPendingAmount),
+                    )}
+                  </span>
+                ) : null}
+                {khataMatch.savedPhone ? (
+                  <span>
+                    {STRINGS.khata.savedPhoneLabel.replace('{phone}', khataMatch.savedPhone)}
+                  </span>
+                ) : null}
+                {khataMatch.activeWarrantyLabel ? (
+                  <span className="text-[#0B7A4B]">
+                    {STRINGS.khata.activeWarrantyLabel.replace(
+                      '{date}',
+                      khataMatch.activeWarrantyLabel,
+                    )}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {session.spoken ? (
             <div className="rounded-xl border-2 border-[#14329E] bg-white px-3.5 py-2.5 text-base font-bold text-[#14329E]">
@@ -453,10 +630,10 @@ export function BolParchiApp() {
       {isSentPhase ? (
         <section
           data-testid="sent-screen"
-          className="flex flex-1 flex-col items-center justify-center gap-4 text-center"
+          className="flex flex-1 flex-col items-center justify-center gap-3 text-center"
         >
-          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#0B7A4B] text-[40px] font-extrabold text-white shadow">
-            ✓
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#0B7A4B] text-white shadow">
+            <CheckSvg className="h-9 w-9" />
           </div>
           <h2 className="text-[28px] font-extrabold text-[#0B7A4B]">
             {STRINGS.sent.toast}
@@ -472,6 +649,28 @@ export function BolParchiApp() {
               revealAllImmediately={true}
               foldingToList={true}
             />
+          ) : null}
+
+          {session.slip ? (
+            <div className="grid w-full grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="sent-share-image-btn"
+                onClick={() => void handleShareSlipImage()}
+                className="flex min-h-[56px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-[#14329E] bg-white px-3 text-sm font-extrabold text-[#14329E]"
+              >
+                <ShareSvg className="h-5 w-5 shrink-0" />
+                <span>{STRINGS.pass.shareCardBtn}</span>
+              </button>
+              <Link
+                href={buildParchiPassUrl('', session.slip, settings)}
+                data-testid="sent-digital-pass-link"
+                className="flex min-h-[56px] items-center justify-center gap-1.5 rounded-xl border-2 border-[#0B7A4B] bg-[#FFF2A8] px-3 text-sm font-extrabold text-[#14329E]"
+              >
+                <ShieldCheckSvg className="h-5 w-5 shrink-0 text-[#0B7A4B]" />
+                <span>{STRINGS.pass.digitalPassBtn}</span>
+              </Link>
+            </div>
           ) : null}
         </section>
       ) : null}
@@ -502,16 +701,50 @@ export function BolParchiApp() {
               onClick={toggleMicTap}
             />
             <p className="text-base font-extrabold text-[#14329E]">
-              {STRINGS.mic.hint}
+              {settings.inputMode === 'recorded'
+                ? `${STRINGS.mic.hint} · ${STRINGS.mic.whisperHd}`
+                : STRINGS.mic.hint}
             </p>
-            <button
-              type="button"
-              data-testid="flow-mode-btn"
-              onClick={() => switchInputMode('flowfield')}
-              className="flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
-            >
-              <span>{`${STRINGS.mic.flow} ⌨`}</span>
-            </button>
+            <p className="text-sm font-bold text-[#475569]">
+              {STRINGS.mic.tapHint}
+            </p>
+            <div className="grid w-full grid-cols-3 gap-2">
+              <button
+                type="button"
+                data-testid="webspeech-mode-btn"
+                onClick={() => switchInputMode('webspeech')}
+                className={`flex min-h-[56px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-extrabold transition-colors ${
+                  settings.inputMode === 'webspeech'
+                    ? 'border-[#14329E] bg-[#14329E] text-white'
+                    : 'border-[#9AA3B5] bg-white text-[#14329E]'
+                }`}
+              >
+                <MicSvg className="h-4 w-4 shrink-0" />
+                <span>{STRINGS.mic.webspeechLabel}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="whisper-mode-btn"
+                onClick={() => switchInputMode('recorded')}
+                className={`flex min-h-[56px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 px-2 text-sm font-extrabold transition-colors ${
+                  settings.inputMode === 'recorded'
+                    ? 'border-[#14329E] bg-[#14329E] text-white'
+                    : 'border-[#9AA3B5] bg-white text-[#14329E]'
+                }`}
+              >
+                <SparkMicSvg className="h-4 w-4 shrink-0" />
+                <span>{STRINGS.mic.whisperHd}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="flow-mode-btn"
+                onClick={() => switchInputMode('flowfield')}
+                className="flex min-h-[56px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border-2 border-[#14329E] bg-white px-2 text-sm font-extrabold text-[#14329E] transition-colors hover:bg-[#FFF2A8] active:bg-[#FFF2A8]"
+              >
+                <KeyboardSvg className="h-4 w-4 shrink-0" />
+                <span>{STRINGS.mic.flow}</span>
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -533,9 +766,10 @@ export function BolParchiApp() {
                 type="button"
                 data-testid="listening-done-btn"
                 onClick={finishListening}
-                className="flex min-h-[64px] flex-1 items-center justify-center rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm active:opacity-90"
+                className="flex min-h-[64px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm active:opacity-90"
               >
-                {STRINGS.listening.done}
+                <CheckSvg className="h-6 w-6 shrink-0" />
+                <span>{STRINGS.listening.done}</span>
               </button>
             </div>
           </div>
@@ -563,29 +797,33 @@ export function BolParchiApp() {
               onKeyboardEdit={recordKeyboardEdit}
             />
           ) : (
-            <div className="flex flex-col items-center gap-2">
-              <MicButton
-                mode={micVisualMode}
-                micLevel={session.micLevel}
-                label={STRINGS.ask.speakAnswer}
-                onPointerDown={startMicHoldOrTap}
-                onPointerUp={releaseMicHold}
-                onPointerCancel={cancelMicHold}
-                onClick={toggleMicTap}
-              />
+            <div className="flex flex-col items-center gap-1.5">
+              <div className="flex w-full items-center justify-center gap-3">
+                <MicButton
+                  mode={micVisualMode}
+                  micLevel={session.micLevel}
+                  label={STRINGS.ask.speakAnswer}
+                  size="compact"
+                  onPointerDown={startMicHoldOrTap}
+                  onPointerUp={releaseMicHold}
+                  onPointerCancel={cancelMicHold}
+                  onClick={toggleMicTap}
+                />
+                {(session.question?.chips.length ?? 0) === 0 || session.autoMicBlocked ? (
+                  <button
+                    type="button"
+                    data-testid="asking-flow-mode-btn"
+                    onClick={() => switchInputMode('flowfield')}
+                    className="flex min-h-[56px] cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-4 text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
+                  >
+                    <KeyboardSvg className="h-5 w-5 shrink-0" />
+                    <span>{STRINGS.mic.flow}</span>
+                  </button>
+                ) : null}
+              </div>
               <p className="text-sm font-bold text-[#14329E]">
                 {STRINGS.ask.speakAnswer}
               </p>
-              {(session.question?.chips.length ?? 0) === 0 || session.autoMicBlocked ? (
-                <button
-                  type="button"
-                  data-testid="asking-flow-mode-btn"
-                  onClick={() => switchInputMode('flowfield')}
-                  className="flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 border-[#14329E] bg-white px-5 text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
-                >
-                  <span>{`${STRINGS.mic.flow} ⌨`}</span>
-                </button>
-              ) : null}
             </div>
           )
         ) : null}
@@ -619,9 +857,9 @@ export function BolParchiApp() {
                   data-testid="whatsapp-send-btn"
                   disabled={!session.card.canConfirm}
                   onClick={confirmSlip}
-                  className="flex min-h-[64px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm disabled:opacity-50 active:opacity-90"
+                  className="flex min-h-[64px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0B7A4B] px-5 text-[20px] font-extrabold text-white shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#0B7A4B]/30 disabled:cursor-not-allowed disabled:opacity-50 active:opacity-90"
                 >
-                  <span aria-hidden="true">🟢</span>
+                  <SendSvg className="h-6 w-6 shrink-0" />
                   <span>{STRINGS.slip.send}</span>
                 </button>
 
@@ -630,20 +868,20 @@ export function BolParchiApp() {
                     type="button"
                     data-testid="fix-voice-btn"
                     onClick={startFix}
-                    className={`flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 px-4 text-[18px] font-extrabold ${
+                    className={`flex min-h-[56px] cursor-pointer items-center justify-center gap-2 rounded-xl border-2 px-4 text-[18px] font-extrabold transition-colors ${
                       session.micActive
                         ? 'border-[#B3121F] bg-[#B3121F] text-white'
-                        : 'border-[#14329E] bg-white text-[#14329E]'
+                        : 'border-[#14329E] bg-white text-[#14329E] hover:bg-[#FFF2A8]'
                     }`}
                   >
-                    <span aria-hidden="true">🎤</span>
+                    <MicSvg className="h-5 w-5 shrink-0" />
                     <span>{STRINGS.slip.fix}</span>
                   </button>
                   <button
                     type="button"
                     data-testid="cancel-slip-btn"
                     onClick={cancelSession}
-                    className="flex min-h-[56px] items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-[18px] font-extrabold text-[#B3121F]"
+                    className="flex min-h-[56px] cursor-pointer items-center justify-center rounded-xl border-2 border-[#B3121F] bg-white px-4 text-[18px] font-extrabold text-[#B3121F] transition-colors hover:bg-[#FFF2A8]"
                   >
                     {STRINGS.slip.cancel}
                   </button>

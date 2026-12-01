@@ -16,13 +16,24 @@ import type {
 } from '@/lib/core/types';
 
 export type SttProviderId = 'flowfield' | 'webspeech' | 'recorded' | 'demo';
-export type SttLang = 'hi-IN' | 'en-IN';
+export type SttLang =
+  | 'hi-IN'
+  | 'en-IN'
+  | 'te-IN'
+  | 'ta-IN'
+  | 'kn-IN'
+  | 'ml-IN'
+  | 'mr-IN'
+  | 'gu-IN'
+  | 'bn-IN'
+  | 'pa-IN';
 
 export interface SttStartOptions {
   lang?: SttLang;
   fallbackLang?: SttLang;
   trade?: Trade;
   minChars?: number;
+  continuous?: boolean;
   demoCaseId?: string;
 }
 
@@ -233,6 +244,7 @@ export interface SessionContext {
 export type SessionEvent =
   | { type: 'SET_ONLINE'; online: boolean }
   | { type: 'SET_PROVIDER'; provider: SttProviderId }
+  | { type: 'SET_LANG'; lang: SttLang }
   | { type: 'SET_TRADE'; trade: Trade }
   | { type: 'SET_SETTINGS'; settings: WorkerSettings }
   | { type: 'MIC_PRESSED'; provider?: SttProviderId; lang?: SttLang }
@@ -278,7 +290,13 @@ export type SessionEvent =
   | { type: 'RESET' };
 
 export type SessionEffect =
-  | { type: 'START_STT'; provider: SttProviderId; lang: SttLang; minChars?: number }
+  | {
+      type: 'START_STT';
+      provider: SttProviderId;
+      lang: SttLang;
+      minChars?: number;
+      continuous?: boolean;
+    }
   | { type: 'SET_FLOW_MIN_CHARS'; minChars: number }
   | { type: 'STOP_STT' }
   | { type: 'ABORT_STT' }

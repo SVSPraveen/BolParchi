@@ -28,3 +28,6 @@ yarn-debug.log*
 pnpm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Codebase graph cache
+graphify-out/

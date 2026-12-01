@@ -15,8 +15,16 @@ import type {
   Trade,
 } from '@/lib/core/types';
 
-const CONFIRM_PHRASES = tradeGlossary.intents.confirm.map((p) => normalizeHindiScript(p));
-const CANCEL_PHRASES = tradeGlossary.intents.cancel.map((p) => normalizeHindiScript(p));
+const CONFIRM_PHRASES = [
+  ...tradeGlossary.intents.confirm,
+  ...tradeGlossary.intents.telugu_UNVERIFIED.confirm,
+  ...tradeGlossary.intents.tamil_UNVERIFIED.confirm,
+].map((p) => normalizeHindiScript(p));
+const CANCEL_PHRASES = [
+  ...tradeGlossary.intents.cancel,
+  ...tradeGlossary.intents.telugu_UNVERIFIED.cancel,
+  ...tradeGlossary.intents.tamil_UNVERIFIED.cancel,
+].map((p) => normalizeHindiScript(p));
 const REPEAT_PHRASES = tradeGlossary.intents.repeat.map((p) => normalizeHindiScript(p));
 const FIX_SET_VERBS = tradeGlossary.intents.fixSetVerbs.map((p) => normalizeHindiScript(p));
 const ADD_VERBS = [...tradeGlossary.intents.addVerbs.map((p) => normalizeHindiScript(p)), 'add', 'daal do', 'dal do'];

@@ -159,18 +159,29 @@ describe('M4 Session State Machine & Driver', () => {
         ms: 30_000,
       });
 
-      // 2. Interim text arms 1.5s silence timer; expiring it stops STT
+      // 2. Interim text in main listening does NOT prematurely cut off on 1.5s breath pauses
       const t2 = reduceSession(t1.state, {
         type: 'STT_INTERIM',
         text: 'Sharma ji capacitor 450',
       });
-      expect(t2.effects).toContainEqual({
+      expect(
+        t2.effects.some(
+          (e) => e.type === 'START_TIMER' && e.timer === 'listening_silence',
+        ),
+      ).toBe(false);
+
+      // In reply mode (`awaiting_reply`), non-empty interim text arms 1.5s silence finish timer
+      const tReplyInterim = reduceSession(
+        { ...t1.state, status: 'awaiting_reply' },
+        { type: 'STT_INTERIM', text: 'service 600 karo' },
+      );
+      expect(tReplyInterim.effects).toContainEqual({
         type: 'START_TIMER',
         timer: 'listening_silence',
         ms: 1_500,
       });
 
-      const tSilence = reduceSession(t2.state, {
+      const tSilence = reduceSession(tReplyInterim.state, {
         type: 'TIMER_EXPIRED',
         timer: 'listening_silence',
       });

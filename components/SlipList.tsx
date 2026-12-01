@@ -5,17 +5,28 @@ import { formatDueDayForSpeech, nowIST } from '@/lib/core/dates';
 import { formatINR } from '@/lib/core/numbers';
 import { STRINGS } from '@/lib/i18n/strings';
 import type { SavedSlipRecord } from '@/lib/store/local-store';
+import { VolumeSvg } from '@/components/Icons';
 
 export interface SlipListProps {
   slips: SavedSlipRecord[];
   onReadSlip: (record: SavedSlipRecord) => void;
   now?: string;
+  activeJobId?: string | null;
 }
 
-export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
+export function SlipList({ slips, onReadSlip, now, activeJobId }: SlipListProps) {
   const refNow = now ?? nowIST();
+  const visibleSlips = slips.filter((rec) => {
+    const isUnparsedDraft =
+      rec.slip.status === 'draft' && rec.slip.items.length === 0;
+    const isQueued = rec.sync === 'queued' || rec.slip.sync === 'queued';
+    if (activeJobId && rec.id === activeJobId && isUnparsedDraft && !isQueued) {
+      return false;
+    }
+    return true;
+  });
 
-  if (slips.length === 0) {
+  if (visibleSlips.length === 0) {
     return (
       <section className="parchi-card p-4">
         <p className="text-[18px] font-extrabold text-[#14329E]">
@@ -39,7 +50,7 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
       </h2>
 
       <ul className="flex flex-col gap-2.5">
-        {slips.map((rec) => {
+        {visibleSlips.map((rec) => {
           const isUnparsedDraft =
             rec.slip.status === 'draft' && rec.slip.items.length === 0;
           const isQueued = rec.sync === 'queued' || rec.slip.sync === 'queued';
@@ -129,9 +140,9 @@ export function SlipList({ slips, onReadSlip, now }: SlipListProps) {
                   type="button"
                   onClick={() => onReadSlip(rec)}
                   aria-label={STRINGS.home.readSlipAria.replace('{name}', customer)}
-                  className="flex min-h-[56px] min-w-[56px] shrink-0 items-center justify-center text-[22px] text-[#14329E] active:opacity-70"
+                  className="flex min-h-[56px] min-w-[56px] shrink-0 cursor-pointer items-center justify-center rounded-xl text-[#14329E] transition-colors hover:bg-[#14329E]/10 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#14329E]/25 active:opacity-70"
                 >
-                  🔊
+                  <VolumeSvg className="h-6 w-6" />
                 </button>
               ) : null}
             </li>

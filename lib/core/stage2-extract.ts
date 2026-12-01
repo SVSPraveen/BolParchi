@@ -14,6 +14,8 @@ import {
   canonicalizeWarrantyScope,
   capitalizeFirst,
   classifyPlaceOrVehicle,
+  extractDuePhraseFromClause,
+  extractPendingDueFallback,
   formatCustomerName,
   PER_UNIT_PRICE_REGEX,
   ruleExtract,
@@ -33,24 +35,21 @@ import type {
   WarrantyInfo,
 } from '@/lib/core/types';
 
-export const CLERK_SYSTEM_PROMPT = `You are the Clerk for BolParchi. You read ONE spoken job recap from an Indian repair worker (Hinglish, sometimes Telugu-English or Tamil-English) and extract a structured slip.
-Numbers are already converted to digits. Rules:
-1. Extract only what was said. Never invent a customer, price, date or warranty.
-2. Amounts are integer rupees (per-unit when qty > 1, since the Verifier computes qty * amount). If an item has no price, set amount to null. If the speaker states a lump-sum for multiple pieces ("4 hinge 400") without "each" or "per piece", set qty=1 and amount=400 (NEVER divide). NEVER compute totals. Only set statedTotal if the speaker explicitly said "total" or "kul" with an amount.
-3. Item kinds: part, labor, consumable (gas, oil), discount, other.
-   "badla/badli/changed/replaced" means a part was replaced: keep the part name, kind=part.
-   "service", "labour", "visit", "installation" are kind=labor.
-4. Payment: "X lena hai / baaki X / pending X" => pending = { amount: X, dueText, sourceText }.
-   "pura mil gaya / cash mil gaya / paid / online mil gaya" => pending = { amount: 0, dueText: null, sourceText } and paidNow = null.
-   "advance X mila" => paidNow = X (and if "baaki <day>" is also spoken without an amount, set pending = { amount: null, dueText: "<day>", sourceText }).
-   "X kam kiya / discount X / chhoot X" => a discount item with kind=discount and amount X (positive integer; the Verifier subtracts it).
-5. Warranty: "3 mahine warranty" => { months: 3, days: null, scope: null }. "1 saal warranty" => { months: 12, days: null, scope: null }. "warranty nahi" => warranty = null.
-   If it applies to one part only ("chain pe"), put that part in scope.
-6. Customer is the name + honorific at the start ("Sharma ji", "Khan sahab", "Ali bhai", "Reddy garu"); always keep the honorific. Place is the flat, floor, shop or address after it. For bikes/vehicles, put the model/number in vehicle (not place).
-7. dueText is the exact spoken phrase for the due day ("Friday", "kal", "15 tareekh", "agle hafte"). Do not convert it to a date.
-8. customerPhone is a 10-digit Indian mobile number if spoken, else null.
-9. For every item and for pending, copy the exact words you used into sourceText.
-Return JSON only, matching the schema.`;
+export const CLERK_SYSTEM_PROMPT = `You are the Clerk for BolParchi. Read ONE spoken repair job recap (Hinglish or any Indian language: Hindi, Marathi, Telugu, Tamil, Kannada, Malayalam, Gujarati, Bengali, Punjabi) and extract structured JSON.
+Rules:
+1. Extract ONLY what was explicitly spoken in Transcript. Never copy unused names from Canonical item names, and never invent prices, discounts, customers, dates, warranties, paidNow, or totals.
+2. Include every charge, part, service charge, and discount actually spoken in Transcript ("service charge 500" => {kind:"labor",name:"Service charge",amount:500}; "discount 50" => {kind:"discount",name:"Discount",amount:50}; unpriced "compressor badla" => amount:null). Set item.name to the actual item name (e.g. "Mixer", "Chain set"), NEVER generic "part" or "labor".
+3. Amounts are integer rupees. Each spoken rupee number belongs to at most ONE item; never reuse an adjacent item's price for an unpriced item (leave amount=null). For multiple items with ONE lump sum ("4 hinge 400") without "each"/"per piece", set qty=1 and amount=400. NEVER compute statedTotal unless "total X"/"kul X" was spoken.
+4. Kinds: replaced/fitted parts ("badla/marchanu/maathinen") => "part"; labor ("service/visit/safai/tappet/puncture") => "labor"; gas/oil/glue => "consumable"; discount/kam kiya/chhoot => "discount".
+5. Payment:
+   - Paid in full ("pura mil gaya/poorthi cash/paid/online/upi") => pending={ amount:0, dueText:null, sourceText }, paidNow=null.
+   - Balance due ("X lena hai/baaki X/pending X/migatha X") => pending={ amount:X, dueText, sourceText }, paidNow=null unless advance or partial payment was spoken.
+   - Advance or partial payment ("advance X mila", "X mil gaya baaki...", "X vachindi") => paidNow=X; if remaining due day is spoken ("baaki kal"), set pending={ amount:null, dueText, sourceText }.
+   - If NO payment/pending words were spoken, set pending=null and paidNow=null.
+6. Customer = name + honorific at start ("Sharma ji", "Reddy garu", "Murugan anna", "Kulkarni kaka", "Das da", "Patel sheth", "Rao sir"). Flat/shop/locality => place. Bike/scooter model ("Activa", "Splendor", "Pulsar") => vehicle (not place).
+7. Warranty: "3 mahine/nelalu" => {months:3,days:null,scope:null}. "6 maasam" => {months:6,days:null,scope:null}. "1 saal" => {months:12,days:null,scope:null}. Set scope=null unless one specific part was tied to warranty ("chain pe"). Set warranty=null if not spoken.
+8. dueText = exact spoken due-day phrase ("Friday", "kal", "Mangalwar"). customerPhone = 10-digit Indian mobile if spoken, else null. Copy spoken phrase into sourceText.
+Return JSON only.`;
 
 export interface Stage2ExtractOptions {
   now: string;
@@ -203,12 +202,20 @@ export function postProcessClerkOutput(
     };
   });
 
-  // Top-level monetary provenance checks
-  if (raw.statedTotal !== null && !allowedAmounts.has(raw.statedTotal)) {
+  // Top-level monetary provenance checks (flag AND clear ungrounded numbers so they never leak)
+  let statedTotal = raw.statedTotal;
+  if (statedTotal !== null && !allowedAmounts.has(statedTotal)) {
     slipFlags.add('amount_not_in_transcript');
+    statedTotal = null;
   }
-  if (raw.paidNow !== null && !allowedAmounts.has(raw.paidNow)) {
+  const hasExplicitAdvance = /\b(?:advance|pehle\s+(?:diya|mila)|munde)\b|एडवांस|पहले\s*(?:दिया|मिला)/i.test(
+    cleaned.text,
+  );
+  let effectivePaidNow =
+    raw.pending?.amount === 0 && !hasExplicitAdvance ? null : raw.paidNow;
+  if (effectivePaidNow !== null && !allowedAmounts.has(effectivePaidNow)) {
     slipFlags.add('amount_not_in_transcript');
+    effectivePaidNow = null;
   }
 
   // Step 3: resolve dates (pending + warranty)
@@ -219,11 +226,12 @@ export function postProcessClerkOutput(
       Boolean(raw.pending.dueText?.trim()) ||
       Boolean(raw.pending.sourceText?.trim()))
   ) {
-    const pendingAmt = raw.pending.amount;
+    let pendingAmt = raw.pending.amount;
     if (pendingAmt !== null && pendingAmt !== 0 && !allowedAmounts.has(pendingAmt)) {
       slipFlags.add('amount_not_in_transcript');
+      pendingAmt = null;
     }
-    const dueText = pendingAmt === 0 ? undefined : raw.pending.dueText?.trim() || undefined;
+    let dueText = pendingAmt === 0 ? undefined : raw.pending.dueText?.trim() || undefined;
     const sourceText = raw.pending.sourceText?.trim() || undefined;
     let dueDate =
       pendingAmt === 0 ? null : dueText ? resolveDueDate(dueText, now) : null;
@@ -234,6 +242,9 @@ export function postProcessClerkOutput(
       (!dueText || !isAmbiguousDueText(dueText))
     ) {
       dueDate = resolveDueDate(sourceText, now);
+      if (!dueText && dueDate !== null) {
+        dueText = extractDuePhraseFromClause(sourceText) ?? undefined;
+      }
     }
     if (pendingAmt !== null || dueText || dueDate !== null) {
       pending = {
@@ -241,6 +252,19 @@ export function postProcessClerkOutput(
         dueDate,
         ...(dueText ? { dueText } : {}),
         ...(sourceText ? { sourceText } : {}),
+      };
+    }
+  }
+
+  // Recover explicit pending due date (e.g. "बाकी कल") when Clerk omitted dueDate/pending
+  if (!pending || (pending.amount !== 0 && pending.dueDate === null && !pending.dueText)) {
+    const recoveredDue = extractPendingDueFallback(cleaned.text, now);
+    if (recoveredDue) {
+      pending = {
+        amount: pending?.amount ?? null,
+        dueDate: recoveredDue.dueDate,
+        dueText: recoveredDue.dueText,
+        sourceText: pending?.sourceText ?? recoveredDue.sourceText,
       };
     }
   }
@@ -287,8 +311,8 @@ export function postProcessClerkOutput(
     place,
     vehicle,
     items,
-    statedTotal: raw.statedTotal,
-    paidNow: raw.paidNow,
+    statedTotal,
+    paidNow: effectivePaidNow,
     pending,
     warranty,
     notes: raw.notes?.trim() || null,

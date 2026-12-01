@@ -16,7 +16,11 @@ import type {
   VoiceActionResult,
   WorkerSettings,
 } from '@/lib/core/types';
-import { createWakeLockController, triggerHaptic } from '@/lib/voice/device';
+import {
+  createWakeLockController,
+  openWhatsAppUrl,
+  triggerHaptic,
+} from '@/lib/voice/device';
 import { createDemoSttAdapter } from '@/lib/voice/stt-demo';
 import { createFlowFieldSttAdapter } from '@/lib/voice/stt-flowfield';
 import { createRecordedSttAdapter } from '@/lib/voice/stt-recorded';
@@ -376,6 +380,12 @@ export function reduceSession(
         effects: [],
       };
 
+    case 'SET_LANG':
+      return {
+        state: { ...state, lang: event.lang },
+        effects: [],
+      };
+
     case 'SET_SETTINGS':
       return {
         state: { ...state, settings: event.settings },
@@ -535,7 +545,13 @@ export function reduceSession(
           ...bargeInEffects,
           { type: 'HAPTIC', kind: 'start' },
           { type: 'WAKE_LOCK_ACQUIRE' },
-          { type: 'START_STT', provider: nextProvider, lang: nextLang, minChars: 10 },
+          {
+            type: 'START_STT',
+            provider: nextProvider,
+            lang: nextLang,
+            minChars: 10,
+            continuous: true,
+          },
           {
             type: 'START_TIMER',
             timer: 'listening_max',
@@ -621,7 +637,7 @@ export function reduceSession(
           { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
         );
       }
-      if (!fromFlow && state.micActive && hasNonEmptyText) {
+      if (!fromFlow && state.micActive && hasNonEmptyText && nextStatus !== 'listening') {
         effects.push({
           type: 'START_TIMER',
           timer: 'listening_silence',
@@ -1216,6 +1232,23 @@ export function reduceSession(
     case 'FIX_TAPPED': {
       if (state.status !== 'confirming' && state.status !== 'awaiting_reply') {
         return { state, effects: [] };
+      }
+      if (
+        state.status === 'awaiting_reply' &&
+        state.micActive &&
+        state.provider !== 'flowfield'
+      ) {
+        return {
+          state: { ...state, micActive: false },
+          effects: [
+            { type: 'STOP_STT' },
+            { type: 'CANCEL_TIMER', timer: 'listening_max' },
+            { type: 'CANCEL_TIMER', timer: 'listening_silence' },
+            { type: 'CANCEL_TIMER', timer: 'awaiting_reply_timeout' },
+            { type: 'HAPTIC', kind: 'stop' },
+            { type: 'WAKE_LOCK_RELEASE' },
+          ],
+        };
       }
       return {
         state: {
@@ -1984,12 +2017,7 @@ export function createVoiceSessionDriver(
         settings: opts?.settings ?? DEFAULT_WORKER_SETTINGS,
       }));
   const openWhatsAppWindow =
-    deps.openWhatsApp ??
-    ((url: string) => {
-      if (typeof window === 'undefined') return false;
-      const opened = window.open(url, '_blank', 'noopener,noreferrer');
-      return opened !== null;
-    });
+    deps.openWhatsApp ?? ((url: string) => openWhatsAppUrl(url));
 
   let state = createInitialSessionState(deps.initialState);
   let activeAdapter: SttAdapter | null = null;
@@ -2056,10 +2084,15 @@ export function createVoiceSessionDriver(
             lang: effect.lang,
             trade: state.trade,
             ...(effect.minChars !== undefined ? { minChars: effect.minChars } : {}),
+            ...(effect.continuous !== undefined
+              ? { continuous: effect.continuous }
+              : {}),
           }),
         );
-        if (effect.provider === 'webspeech' || effect.provider === 'recorded') {
+        if (effect.provider === 'recorded') {
           void deps.micLevel?.start();
+        } else {
+          deps.micLevel?.stop();
         }
         break;
       }

@@ -227,6 +227,9 @@ describe('M5 UI Components (SSR & Design System Invariants)', () => {
       path.join(root, 'app', 'page.tsx'),
       path.join(root, 'app', 'settings', 'page.tsx'),
       path.join(root, 'app', 'slip', '[id]', 'page.tsx'),
+      path.join(root, 'app', 'v', 'page.tsx'),
+      path.join(root, 'app', 'impact', 'page.tsx'),
+      path.join(root, 'app', 'spike', 'page.tsx'),
     ];
     for (const filePath of [...compFiles, ...routeFiles]) {
       const src = readFileSync(filePath, 'utf8');

@@ -91,6 +91,7 @@ export function createWebSpeechSttAdapter(
   let abortedByUser = false;
   let stoppedByUser = false;
   let retriedFallback = false;
+  let useContinuous = false;
   let primaryFallbackLang: SttLang | undefined;
   let firstAttemptResult: SttFinalResult | null = null;
   let stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,7 +134,7 @@ export function createWebSpeechSttAdapter(
 
     const rec = new Ctor();
     rec.lang = lang;
-    rec.continuous = false;
+    rec.continuous = useContinuous;
     rec.interimResults = true;
     rec.maxAlternatives = 3;
     activeRec = rec;
@@ -226,7 +227,7 @@ export function createWebSpeechSttAdapter(
       const { parts, confs } = getOrderedFinals();
       const text = [
         ...parts,
-        ...(stoppedByUser && latestInterim ? [latestInterim] : []),
+        ...(latestInterim && (stoppedByUser || parts.length === 0) ? [latestInterim] : []),
       ]
         .join(' ')
         .trim();
@@ -333,8 +334,9 @@ export function createWebSpeechSttAdapter(
       firstAttemptResult = null;
 
       const primaryLang: SttLang = opts?.lang ?? 'hi-IN';
+      useContinuous = Boolean(opts?.continuous);
       primaryFallbackLang =
-        opts?.fallbackLang ?? (primaryLang === 'hi-IN' ? 'en-IN' : undefined);
+        opts?.fallbackLang ?? (primaryLang !== 'en-IN' ? 'en-IN' : undefined);
 
       const gen = sessionGen;
       startAttempt(primaryLang, gen);

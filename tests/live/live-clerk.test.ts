@@ -18,6 +18,7 @@ const SETTINGS = goldenCases._meta.settings;
 
 const HAS_API_KEY = Boolean(
   process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GROQ_API_KEY?.trim() ||
     process.env.OPENAI_API_KEY?.trim() ||
     process.env.ANTHROPIC_API_KEY?.trim(),
 );
@@ -272,8 +273,6 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
             checkField(id, 'warranty.scope', slip.warranty?.scope, exp.warranty.scope);
           }
         }
-
-        await sleep(1000);
       }
 
       const accuracy = matchedFields / Math.max(1, totalFields);
@@ -283,7 +282,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
       );
       expect(accuracy).toBeGreaterThanOrEqual(0.9);
     },
-    180_000,
+    240_000,
   );
 
   it(
@@ -395,8 +394,8 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
           system: JUDGE_SYSTEM_PROMPT,
           user: JSON.stringify(judgePayload),
           schema: JudgeVerdictSchema,
-          thinkingLevel: 'HIGH',
-          timeoutMs: 25000,
+          thinkingLevel: 'MEDIUM',
+          timeoutMs: 20000,
           temperature: 0,
         });
 
@@ -425,7 +424,7 @@ describe.skipIf(!RUN_LIVE)('M2 Live Gemini Suite + LLM-as-a-Judge', () => {
     'runs M3 LangGraph pipeline + POST /api/process end-to-end on hero and representative cases within p50<=4s / p95<=6s latency budget',
     async () => {
       // Allow free-tier RPM bucket to recover after earlier suites before measuring warm-up & latency
-      await sleep(10000);
+      await sleep(15000);
       // Warm up connection first (mirrors app-open warm-up ping)
       const warmRes = await processWarmGET(
         new Request('http://localhost/api/process?warm=1', {

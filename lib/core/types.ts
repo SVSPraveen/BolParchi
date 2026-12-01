@@ -196,6 +196,7 @@ export interface WorkerSettings {
   workerPhone: string;
   nextSlipNo: string;
   ttsNumberWords?: boolean;
+  workerUpiId?: string;
 }
 
 export interface BuiltOutput {

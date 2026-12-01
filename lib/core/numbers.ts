@@ -9,6 +9,33 @@ export interface ExtractedNumber {
 
 const DEVANAGARI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'] as const;
 
+const INDIC_DIGIT_BASES = [
+  0x0966, // Devanagari (Hindi, Marathi, Konkani)
+  0x09e6, // Bengali / Assamese
+  0x0a66, // Gurmukhi (Punjabi)
+  0x0ae6, // Gujarati
+  0x0b66, // Oriya / Odia
+  0x0be6, // Tamil
+  0x0c66, // Telugu
+  0x0ce6, // Kannada
+  0x0d66, // Malayalam
+] as const;
+
+export function normalizeIndianDigits(text: string): string {
+  return text.replace(
+    /[\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0BE6-\u0BEF\u0C66-\u0C6F\u0CE6-\u0CEF\u0D66-\u0D6F]/g,
+    (ch) => {
+      const code = ch.charCodeAt(0);
+      for (const base of INDIC_DIGIT_BASES) {
+        if (code >= base && code <= base + 9) {
+          return String(code - base);
+        }
+      }
+      return ch;
+    },
+  );
+}
+
 export function normalizeDevanagariDigits(text: string): string {
   return text.replace(/[\u0966-\u096F]/g, (ch) => {
     const idx = ch.charCodeAt(0) - 0x0966;
@@ -17,7 +44,7 @@ export function normalizeDevanagariDigits(text: string): string {
 }
 
 export function normalizeHindiScript(input: string): string {
-  return normalizeDevanagariDigits(input.normalize('NFC'))
+  return normalizeIndianDigits(input.normalize('NFC'))
     .toLowerCase()
     .replace(/[ā]/g, 'a')
     .replace(/[ī]/g, 'i')
@@ -769,11 +796,134 @@ function tryParseHindiPhrase(
   return matchedAny ? { value: total, nextIdx: idx } : null;
 }
 
+const REGIONAL_UNIT_MAP = new Map<string, number>([
+  // Telugu
+  ['okati', 1],
+  ['rendu', 2],
+  ['moodu', 3],
+  ['naalugu', 4],
+  ['aidu', 5],
+  ['aaru', 6],
+  ['eedu', 7],
+  ['enimidi', 8],
+  ['tommidi', 9],
+  ['padi', 10],
+  ['iravai', 20],
+  ['muppai', 30],
+  ['nalabhai', 40],
+  ['yabhai', 50],
+  ['aravai', 60],
+  ['debbhai', 70],
+  ['enabhai', 80],
+  ['tombhai', 90],
+  // Tamil
+  ['onru', 1],
+  ['onnu', 1],
+  ['irandu', 2],
+  ['moondru', 3],
+  ['moonu', 3],
+  ['naangu', 4],
+  ['naalu', 4],
+  ['aindhu', 5],
+  ['anju', 5],
+  ['ezhu', 7],
+  ['ettu', 8],
+  ['onbadhu', 9],
+  ['pathu', 10],
+  ['irubadhu', 20],
+  ['muppadhu', 30],
+  ['nalubadhu', 40],
+  ['aimbadhu', 50],
+  ['arubadhu', 60],
+  ['irunnooru', 200],
+  ['munnooru', 300],
+  ['nannooru', 400],
+  ['ainnooru', 500],
+  ['aarnooru', 600],
+  // Kannada / Malayalam / Marathi / Bengali / Gujarati / Punjabi common spoken forms
+  ['ondu', 1],
+  ['eradu', 2],
+  ['mooru', 3],
+  ['naalku', 4],
+  ['moonnu', 3],
+  ['randu', 2],
+  ['shambhar', 100],
+  ['pachshe', 500],
+  ['paachshe', 500],
+  ['eksho', 100],
+  ['dusho', 200],
+  ['tinsho', 300],
+  ['panchsho', 500],
+]);
+
+const REGIONAL_SCALE_MAP = new Map<string, number>([
+  ['nooru', 100],
+  ['noor', 100],
+  ['she', 100],
+  ['sho', 100],
+  ['veyyi', 1000],
+  ['aayiram', 1000],
+  ['savira', 1000],
+  ['hajar', 1000],
+  ['hajaar', 1000],
+  ['hazaar', 1000],
+]);
+
+function tryParseRegionalPhrase(
+  tokens: Array<{ norm: string; breakBefore: boolean }>,
+  startIdx: number,
+): { value: number; nextIdx: number } | null {
+  const first = tokens[startIdx];
+  if (!first) return null;
+
+  const firstUnit = REGIONAL_UNIT_MAP.get(first.norm);
+  const firstScale = REGIONAL_SCALE_MAP.get(first.norm);
+
+  // Ambiguous short tokens like Gujarati "be" (2) only count when immediately paired with a regional scale
+  if (first.norm === 'be') {
+    const next = tokens[startIdx + 1];
+    const scale = next && !next.breakBefore ? REGIONAL_SCALE_MAP.get(next.norm) : undefined;
+    if (scale !== undefined) {
+      return { value: 2 * scale, nextIdx: startIdx + 2 };
+    }
+    return null;
+  }
+
+  if (firstUnit !== undefined) {
+    let idx = startIdx + 1;
+    let total = firstUnit;
+    const next = tokens[idx];
+    const scale = next && !next.breakBefore ? REGIONAL_SCALE_MAP.get(next.norm) : undefined;
+    if (scale !== undefined && firstUnit < 100) {
+      total = firstUnit * scale;
+      idx += 1;
+      const tail = tokens[idx];
+      const tailUnit = tail && !tail.breakBefore ? REGIONAL_UNIT_MAP.get(tail.norm) : undefined;
+      if (tailUnit !== undefined && tailUnit < 100 && scale > 100) {
+        total += tailUnit;
+        idx += 1;
+      }
+    }
+    return { value: total, nextIdx: idx };
+  }
+
+  if (firstScale !== undefined && firstScale >= 100 && first.norm !== 'she' && first.norm !== 'sho') {
+    const next = tokens[startIdx + 1];
+    const tailUnit = next && !next.breakBefore ? REGIONAL_UNIT_MAP.get(next.norm) : undefined;
+    if (tailUnit !== undefined && tailUnit < 100) {
+      return { value: firstScale + tailUnit, nextIdx: startIdx + 2 };
+    }
+    return { value: firstScale, nextIdx: startIdx + 1 };
+  }
+
+  return null;
+}
+
 export function extractNumbersFromText(
   text: string,
   options?: { allowIsolatedSatDo?: boolean },
 ): ExtractedNumber[] {
-  const normalizedDigitsText = normalizeDevanagariDigits(text.normalize('NFC'));
+  const normalizedDigitsText = normalizeIndianDigits(text.normalize('NFC'));
   const tokens = tokenizeForNumbers(normalizedDigitsText);
   const results: ExtractedNumber[] = [];
 
@@ -781,12 +931,16 @@ export function extractNumbersFromText(
   while (i < tokens.length) {
     const hindiMatch = tryParseHindiPhrase(tokens, i, options);
     const englishMatch = tryParseEnglishPhrase(tokens, i);
+    const regionalMatch = tryParseRegionalPhrase(tokens, i);
 
     let chosen: { value: number; nextIdx: number } | null = null;
     if (hindiMatch && englishMatch) {
       chosen = englishMatch.nextIdx > hindiMatch.nextIdx ? englishMatch : hindiMatch;
     } else {
       chosen = hindiMatch ?? englishMatch;
+    }
+    if (regionalMatch && (!chosen || regionalMatch.nextIdx > chosen.nextIdx)) {
+      chosen = regionalMatch;
     }
 
     if (chosen && chosen.nextIdx > i) {

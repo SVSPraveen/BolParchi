@@ -22,6 +22,8 @@ import {
 } from '@/lib/db/schema';
 import { STRINGS } from '@/lib/i18n/strings';
 import { runClientPipeline } from '@/lib/voice/client-pipeline';
+import { transcribeAudioViaApi } from '@/lib/voice/transcribe-client';
+import type { SttLang } from '@/lib/voice/types';
 
 export interface SyncedSlipInfo {
   jobId: string;
@@ -36,6 +38,11 @@ export interface SyncOutboxOptions {
     input: PipelineInput,
     opts?: { now?: string; settings?: WorkerSettings },
   ) => Promise<PipelineResult>;
+  transcribeAudio?: (
+    blob: Blob,
+    mimeType: string,
+    lang: SttLang,
+  ) => Promise<string | null>;
   isOnline?: () => boolean;
   now?: () => string;
   maxRetries?: number;
@@ -122,9 +129,33 @@ async function runDrain(options: SyncOutboxOptions): Promise<SyncOutboxResult> {
       await markOutboxItemProcessing(db, item.id, tsStart);
       processed += 1;
 
-      const transcript = item.payload.transcript.trim();
+      let transcript = item.payload.transcript.trim();
+      if (!transcript && item.payload.audioId) {
+        const audioRec = await db.audio.get(item.payload.audioId);
+        if (audioRec?.blob && audioRec.blob.size > 0) {
+          const transcribeFn =
+            options.transcribeAudio ??
+            ((blob: Blob, mimeType: string, lang: SttLang) =>
+              transcribeAudioViaApi(blob, mimeType, lang, {
+                trade: item.payload.trade,
+              }));
+          const transcribed = await transcribeFn(
+            audioRec.blob,
+            audioRec.mimeType,
+            (item.payload.lang as SttLang | undefined) ?? 'hi-IN',
+          ).catch(() => null);
+          if (transcribed && transcribed.trim()) {
+            transcript = transcribed.trim();
+            await db.jobs.update(item.jobId, {
+              transcript,
+              updatedAt: getNow(),
+            });
+          }
+        }
+      }
+
       if (!transcript) {
-        // Audio-only offline draft (server audio transcription is M9 stretch)
+        // Still empty after optional audio transcription -> keep audio safely in draft without spinning outbox
         await db.jobs.update(item.jobId, {
           status: 'draft',
           sync: 'local_only',

@@ -19,9 +19,11 @@ import { STRINGS } from '@/lib/i18n/strings';
 import {
   DEFAULT_APP_SETTINGS,
   getBrowserLocalStore,
+  SUPPORTED_STT_LANGS,
   type AppSettings,
   type VoiceSpeed,
 } from '@/lib/store/local-store';
+import type { SttLang } from '@/lib/voice/types';
 import {
   getPwaInstallState,
   promptPwaInstall,
@@ -174,6 +176,18 @@ export default function SettingsPage() {
         </label>
 
         <label className="flex flex-col gap-1 text-sm font-bold text-[#14329E]">
+          <span>{STRINGS.settings.workerUpiId}</span>
+          <input
+            type="text"
+            data-testid="settings-upi-input"
+            value={settings.workerUpiId ?? ''}
+            placeholder={STRINGS.settings.workerUpiPlaceholder}
+            onChange={(e) => updateAndSave({ workerUpiId: e.target.value })}
+            className="min-h-[56px] rounded-xl border-2 border-[#9AA3B5] bg-[#EEF1F7] px-3 text-base font-bold text-[#14329E] focus:border-[#14329E] focus:outline-none"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm font-bold text-[#14329E]">
           <span>{STRINGS.settings.defaultTrade}</span>
           <select
             value={settings.defaultTrade}
@@ -201,11 +215,11 @@ export default function SettingsPage() {
           <span className="text-sm font-bold text-[#14329E]">
             {STRINGS.settings.inputMode}
           </span>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => updateAndSave({ inputMode: 'webspeech' })}
-              className={`min-h-[56px] rounded-xl border-2 px-3 text-sm font-extrabold ${
+              className={`min-h-[56px] cursor-pointer rounded-xl border-2 px-3 text-sm font-extrabold transition-colors ${
                 settings.inputMode === 'webspeech'
                   ? 'border-[#14329E] bg-[#14329E] text-white'
                   : 'border-[#9AA3B5] bg-[#EEF1F7] text-[#14329E]'
@@ -215,8 +229,19 @@ export default function SettingsPage() {
             </button>
             <button
               type="button"
+              onClick={() => updateAndSave({ inputMode: 'recorded' })}
+              className={`min-h-[56px] cursor-pointer rounded-xl border-2 px-3 text-sm font-extrabold transition-colors ${
+                settings.inputMode === 'recorded'
+                  ? 'border-[#14329E] bg-[#14329E] text-white'
+                  : 'border-[#9AA3B5] bg-[#EEF1F7] text-[#14329E]'
+              }`}
+            >
+              {STRINGS.settings.inputWhisperHd}
+            </button>
+            <button
+              type="button"
               onClick={() => updateAndSave({ inputMode: 'flowfield' })}
-              className={`min-h-[56px] rounded-xl border-2 px-3 text-sm font-extrabold ${
+              className={`min-h-[56px] cursor-pointer rounded-xl border-2 px-3 text-sm font-extrabold transition-colors ${
                 settings.inputMode === 'flowfield'
                   ? 'border-[#14329E] bg-[#14329E] text-white'
                   : 'border-[#9AA3B5] bg-[#EEF1F7] text-[#14329E]'
@@ -225,6 +250,9 @@ export default function SettingsPage() {
               {STRINGS.settings.inputFlow}
             </button>
           </div>
+          <p className="text-sm font-medium text-[#14329E]">
+            {STRINGS.settings.inputModeHint}
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -307,12 +335,23 @@ export default function SettingsPage() {
           </span>
         </button>
 
-        <div className="flex flex-col gap-1 text-sm font-bold text-[#14329E]">
-          <span>{STRINGS.settings.language}</span>
-          <div className="flex min-h-[56px] items-center rounded-xl border-2 border-[#9AA3B5] bg-[#EEF1F7] px-3 text-base font-bold text-[#14329E]">
-            {STRINGS.settings.langHinglish}
-          </div>
-        </div>
+        <label className="flex flex-col gap-1 text-sm font-bold text-[#14329E]">
+          <span>{STRINGS.settings.preferredLang}</span>
+          <select
+            data-testid="settings-lang-select"
+            value={settings.preferredLang}
+            onChange={(e) =>
+              updateAndSave({ preferredLang: e.target.value as SttLang })
+            }
+            className="min-h-[56px] rounded-xl border-2 border-[#9AA3B5] bg-[#EEF1F7] px-3 text-base font-bold text-[#14329E] focus:border-[#14329E] focus:outline-none"
+          >
+            {SUPPORTED_STT_LANGS.map((code) => (
+              <option key={code} value={code}>
+                {`${STRINGS.languages[code].short} · ${STRINGS.languages[code].name}`}
+              </option>
+            ))}
+          </select>
+        </label>
       </section>
 
       {/* Wispr Flow Dictionary */}

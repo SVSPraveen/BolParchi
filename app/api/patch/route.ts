@@ -1,22 +1,25 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { parseIntent } from '@/lib/core/intents';
 import { extractNumbersFromText } from '@/lib/core/numbers';
 import { patchApiOutputToIntent } from '@/lib/core/patch';
 import { FlagSchema, ItemKindSchema, PatchApiSchema, TradeSchema } from '@/lib/core/schemas';
 import { cleanTextForIntent } from '@/lib/core/stage1-clean';
-import type { PatchApiOutput, Slip } from '@/lib/core/types';
+import type { ParsedIntent, PatchApiOutput, Slip } from '@/lib/core/types';
 import { generateJSON } from '@/lib/llm';
 import type { GenerateJSONFn } from '@/lib/llm';
 import { checkRateLimit, getClientIp } from '@/lib/server/rate-limit';
 
-export const PATCH_SYSTEM_PROMPT = `You convert ONE short spoken correction into a patch for a job slip.
+export const PATCH_SYSTEM_PROMPT = `You convert ONE short spoken correction (in Hinglish or any Indian language) into a patch for a job slip.
 Return JSON with: intent (set_amount|add_item|remove_item|set_pending|set_due|set_warranty|set_customer|confirm|cancel|repeat|unknown), itemId, name, amount, dueText, months, customerName.
 Rules:
 - Amounts are integer digits from the reply only. Never invent numbers or compute totals.
 - Only set amount for set_amount, add_item, or set_pending; leave amount null for remove_item and all other intents.
 - For set_amount or remove_item, match the itemId and name from the current slip when unambiguous, even with casual phrasing like "X wala", "X wala charge", or "list se"; if the user says an ambiguous partial name (like "pipe" when two pipes exist), put that spoken partial name in name and leave itemId null.
-- For set_pending when fully paid ("poora mil gaya", "pending nahi"), set amount to 0.
-- For set_warranty when removed ("warranty nahi"), set months to 0.
+- For set_customer, strip polite filler/verbs ("rakh do", "likh do", "bhai", "yaar") and keep honorifics ("Sharma ji", "Reddy garu", "Patel sahab").
+- For set_pending when fully paid ("poora mil gaya", "pending nahi", "paisa aaya"), set amount to 0.
+- For set_warranty when removed ("warranty nahi", "no warranty"), set months to 0.
+- Understand multilingual confirm ("haan bhejo", "avunu pampu", "aama anuppu", "pathva") and cancel ("ruko", "vaddu", "venam", "nako").
 - If you are not sure, return intent "unknown".
 Return JSON only.`;
 
@@ -62,6 +65,71 @@ const PatchRequestSchema = z.object({
 });
 
 export type PatchRequestInput = z.infer<typeof PatchRequestSchema>;
+
+function parsedIntentToPatchApiOutput(intent: ParsedIntent): PatchApiOutput {
+  switch (intent.intent) {
+    case 'confirm':
+      return { intent: 'confirm' };
+    case 'cancel':
+      return { intent: 'cancel' };
+    case 'repeat':
+      return { intent: 'repeat' };
+    case 'fix.set_amount':
+    case 'answer':
+      if (intent.itemId || intent.itemName) {
+        return {
+          intent: 'set_amount',
+          ...(intent.itemId ? { itemId: intent.itemId } : {}),
+          ...(intent.itemName ? { name: intent.itemName } : {}),
+          ...(intent.amount !== undefined ? { amount: intent.amount } : {}),
+        };
+      }
+      if (intent.amount !== undefined) {
+        return { intent: 'set_pending', amount: intent.amount };
+      }
+      return { intent: 'unknown' };
+    case 'fix.add_item':
+      return {
+        intent: 'add_item',
+        ...(intent.itemName ? { name: intent.itemName } : {}),
+        ...(intent.amount !== undefined ? { amount: intent.amount } : {}),
+      };
+    case 'fix.remove_item':
+      return {
+        intent: 'remove_item',
+        ...(intent.itemId ? { itemId: intent.itemId } : {}),
+        ...(intent.itemName ? { name: intent.itemName } : {}),
+      };
+    case 'fix.pending':
+      return {
+        intent: 'set_pending',
+        ...(intent.amount !== undefined ? { amount: intent.amount } : {}),
+        ...(intent.dueText ? { dueText: intent.dueText } : {}),
+      };
+    case 'fix.due':
+      return {
+        intent: 'set_due',
+        ...(intent.dueText ? { dueText: intent.dueText } : {}),
+      };
+    case 'fix.warranty':
+      return {
+        intent: 'set_warranty',
+        months:
+          intent.months !== undefined && intent.months !== null
+            ? intent.months
+            : intent.days
+              ? Math.max(1, Math.ceil(intent.days / 30))
+              : 0,
+      };
+    case 'fix.customer':
+      return {
+        intent: 'set_customer',
+        ...(intent.customerName ? { customerName: intent.customerName } : {}),
+      };
+    default:
+      return { intent: 'unknown' };
+  }
+}
 
 export async function resolvePatchViaLLM(
   input: PatchRequestInput,
@@ -145,10 +213,10 @@ export async function resolvePatchViaLLM(
   };
 
   if (!res.ok) {
-    const unknownPatch: PatchApiOutput = { intent: 'unknown' };
+    const parsedIntent = parseIntent(utterance, slipForMatch);
     return {
-      patch: unknownPatch,
-      parsedIntent: patchApiOutputToIntent(unknownPatch, utterance, slipForMatch),
+      patch: parsedIntentToPatchApiOutput(parsedIntent),
+      parsedIntent,
       fallback: true,
       ms: res.ms ?? 0,
     };

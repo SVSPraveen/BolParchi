@@ -4,6 +4,7 @@ import { formatDueDateForWhatsApp, nowIST, toISTDateISO } from '@/lib/core/dates
 import { formatINR } from '@/lib/core/numbers';
 import { STRINGS } from '@/lib/i18n/strings';
 import type { ReminderRecord } from '@/lib/store/local-store';
+import { BellSvg, ChevronRightSvg } from '@/components/Icons';
 
 export interface DueBannerProps {
   pendingTotal: number;
@@ -41,14 +42,17 @@ export function DueBanner({
           type="button"
           data-testid="due-today-banner"
           onClick={onOpenDueList}
-          className="flex min-h-[56px] w-full items-center justify-between gap-2 rounded-xl border-2 border-[#B3121F] bg-[#FFF2A8] px-3.5 py-2 text-left text-base font-extrabold text-[#B3121F] active:opacity-90"
+          className="flex min-h-[56px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border-2 border-[#B3121F] bg-[#FFF2A8] px-3.5 py-2 text-left text-base font-extrabold text-[#B3121F] shadow-xs transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#B3121F]/25 active:opacity-90"
         >
-          <span>
-            {`🔔 ${STRINGS.reminder.today
-              .replace('{name}', topDue.customer)
-              .replace('{amount}', formatINR(topDue.amount))}`}
+          <span className="flex items-center gap-2">
+            <BellSvg className="h-5 w-5 shrink-0" />
+            <span>
+              {STRINGS.reminder.today
+                .replace('{name}', topDue.customer)
+                .replace('{amount}', formatINR(topDue.amount))}
+            </span>
           </span>
-          <span aria-hidden="true">▸</span>
+          <ChevronRightSvg className="h-5 w-5 shrink-0" />
         </button>
       ) : null}
 
@@ -56,14 +60,14 @@ export function DueBanner({
         type="button"
         aria-label={STRINGS.home.dueListAria}
         onClick={onOpenDueList}
-        className="tabular-nums flex min-h-[56px] w-full items-center justify-between gap-2 rounded-xl border-2 border-[#14329E] bg-white px-3.5 py-2 text-left text-base font-bold text-[#14329E] active:bg-[#FFF2A8]"
+        className="tabular-nums flex min-h-[56px] w-full cursor-pointer items-center justify-between gap-2 rounded-xl border-2 border-[#14329E] bg-white px-3.5 py-2 text-left text-base font-bold text-[#14329E] shadow-xs transition-colors hover:bg-[#FFF2A8]/55 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#14329E]/25 active:bg-[#FFF2A8]"
       >
         <span>
           {STRINGS.home.pendingSummary
             .replace('{amount}', formatINR(pendingTotal))
             .replace('{count}', String(pendingCount))}
         </span>
-        <span aria-hidden="true">▸</span>
+        <ChevronRightSvg className="h-5 w-5 shrink-0" />
       </button>
 
       {dueListOpen ? (

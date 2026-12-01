@@ -65,12 +65,16 @@
 
 @keyframes parchiFoldToList {
   0% {
-    transform: translateY(0) scale(1);
+    transform: translateY(10px) scale(0.97);
+    opacity: 0.9;
+  }
+  60% {
+    transform: translateY(-4px) scale(1.01);
     opacity: 1;
   }
   100% {
-    transform: translateY(-28px) scale(0.94);
-    opacity: 0.72;
+    transform: translateY(0) scale(1);
+    opacity: 1;
   }
 }
 
@@ -92,11 +96,27 @@
   animation: parchiFoldToList 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes micBreath {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.14;
+  }
+}
+
+.mic-breath-ring {
+  animation: micBreath 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .parchi-row-reveal,
   .parchi-row-hidden,
   .parchi-total-underline,
-  .parchi-fold-sent {
+  .parchi-fold-sent,
+  .mic-breath-ring {
     animation: none !important;
     clip-path: none !important;
     opacity: 1 !important;

@@ -1,12 +1,20 @@
 'use client';
 
 import { nowIST } from '@/lib/core/dates';
+import { getTradeLabel } from '@/lib/core/glossary';
+import {
+  buildDailyBriefingSpoken,
+  findCustomerKhataMatch,
+  type CustomerKhataMatch,
+} from '@/lib/core/khata';
 import { buildSpokenCheck } from '@/lib/core/stage4-build';
+import { detectTradeFromTranscript } from '@/lib/core/trade-detect';
 import type { PipelineInput } from '@/lib/core/types';
 import { enqueueOutboxItem } from '@/lib/db/outbox';
 import {
   allocateNextSlipNoInDb,
   createJobId,
+  deleteTransientDraftIfUnqueuedInDb,
   dismissReminderInDb,
   getBrowserDb,
   getDueRemindersFromDb,
@@ -18,6 +26,7 @@ import {
   markReminderSettledInDb,
   migrateLocalStoreToDbIfEmpty,
   peekNextSlipNoInDb,
+  saveAudioRecordToDb,
   saveDraftBeforeNetworkToDb,
   saveSentJobToDb,
   saveSettingsInDb,
@@ -33,7 +42,9 @@ import {
 import {
   DEFAULT_APP_SETTINGS,
   getBrowserLocalStore,
+  normalizeSttLang,
   type AppSettings,
+  type InputMode,
   type PendingSummary,
   type ReminderRecord,
   type SavedSlipRecord,
@@ -45,26 +56,34 @@ import {
   warmUpPipeline,
 } from '@/lib/voice/client-pipeline';
 import { createMicLevelMonitor } from '@/lib/voice/mic-level';
+import { openWhatsAppUrl } from '@/lib/voice/device';
 import {
   createInitialSessionState,
   createVoiceSessionDriver,
 } from '@/lib/voice/session-machine';
+import { createRecordedSttAdapter } from '@/lib/voice/stt-recorded';
+import { transcribeAudioViaApi } from '@/lib/voice/transcribe-client';
 import { createTtsController } from '@/lib/voice/tts';
 import type {
   DemoCaseEntry,
   SessionContext,
+  SttLang,
+  SttProviderId,
   TtsController,
 } from '@/lib/voice/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export interface VoiceSessionViewModel {
   session: SessionContext;
+  activeJobId: string | null;
   settings: AppSettings;
   slips: SavedSlipRecord[];
   reminders: ReminderRecord[];
   dueReminders: ReminderRecord[];
   todayStats: TodayStats;
   pendingSummary: PendingSummary;
+  khataMatch: CustomerKhataMatch | null;
+  autoTradeNotice: string | null;
   syncToast: string | null;
   dismissSyncToast: () => void;
   listeningSeconds: number;
@@ -79,9 +98,11 @@ export interface VoiceSessionViewModel {
   startFix: () => void;
   cancelSession: () => void;
   repeatSpoken: () => void;
+  speakDailyBriefing: () => void;
   selectChip: (text: string) => void;
   triggerDemoCase: (entry: DemoCaseEntry) => void;
-  switchInputMode: (mode: 'webspeech' | 'flowfield') => void;
+  switchInputMode: (mode: InputMode) => void;
+  switchLang: (lang: SttLang) => void;
   cancelFlowPending: () => void;
   submitFlowNow: () => void;
   openWhatsAppFallback: () => void;
@@ -119,6 +140,8 @@ export function useVoiceSession(): VoiceSessionViewModel {
     customerCount: 0,
   });
   const [syncToast, setSyncToast] = useState<string | null>(null);
+  const [autoTradeNotice, setAutoTradeNotice] = useState<string | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
 
   const [session, setSession] = useState<SessionContext>(() =>
     createInitialSessionState({
@@ -238,6 +261,16 @@ export function useVoiceSession(): VoiceSessionViewModel {
     };
 
     const micMonitor = createMicLevelMonitor();
+    const recordedAdapter = createRecordedSttAdapter({
+      saveAudioBlob: async (blob, mimeType) => {
+        const saved = await saveAudioRecordToDb(db, { blob, mimeType });
+        return saved.id;
+      },
+      transcribeAudio: (blob, mimeType, lang) =>
+        transcribeAudioViaApi(blob, mimeType, lang, {
+          trade: settingsRef.current.defaultTrade,
+        }),
+    });
 
     const telemetry = createSessionTelemetryTracker(createJobId);
     telemetryTrackerRef.current = telemetry;
@@ -245,9 +278,13 @@ export function useVoiceSession(): VoiceSessionViewModel {
     const driver = createVoiceSessionDriver({
       initialState: {
         provider: initialSettings.inputMode,
+        lang: initialSettings.preferredLang,
         trade: initialSettings.defaultTrade,
         settings: initialSettings,
         isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      },
+      adapters: {
+        recorded: recordedAdapter,
       },
       tts: dynamicTts,
       micLevel: micMonitor,
@@ -257,7 +294,26 @@ export function useVoiceSession(): VoiceSessionViewModel {
           driver.dispatch({ type: 'SET_ONLINE', online: false });
           throw createOfflinePipelineError();
         }
-        const res = await runClientPipeline(input, {
+        const effectiveTrade =
+          input.provider !== 'demo'
+            ? detectTradeFromTranscript(input.transcript, input.trade ?? settingsRef.current.defaultTrade)
+            : { trade: input.trade ?? settingsRef.current.defaultTrade, switched: false, matchedAliases: [] };
+        if (effectiveTrade.switched) {
+          driver.dispatch({ type: 'SET_TRADE', trade: effectiveTrade.trade });
+          setAutoTradeNotice(
+            STRINGS.home.autoTradeNotice.replace(
+              '{trade}',
+              getTradeLabel(effectiveTrade.trade),
+            ),
+          );
+        } else {
+          setAutoTradeNotice(null);
+        }
+        const enrichedInput: PipelineInput = {
+          ...input,
+          trade: effectiveTrade.trade,
+        };
+        const res = await runClientPipeline(enrichedInput, {
           mode: opts?.mode,
           settings: opts?.settings ?? settingsRef.current,
           fetchImpl: async (reqInfo, reqInit) => {
@@ -308,6 +364,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
       saveDraftBeforeNetwork: (payload) => {
         const jobId = activeJobIdRef.current ?? createJobId('job');
         activeJobIdRef.current = jobId;
+        setActiveJobId(jobId);
         const current = driver.getState();
 
         store.saveDraft({
@@ -396,6 +453,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
         const currentDriverState = driver.getState();
         const jobId = activeJobIdRef.current ?? payload.slip.id;
         activeJobIdRef.current = null;
+        setActiveJobId(null);
         const telemetrySnapshot = telemetry.getSnapshot();
         const durationMs = telemetrySnapshot
           ? Math.max(0, Date.now() - telemetrySnapshot.captureStartedAt)
@@ -453,6 +511,18 @@ export function useVoiceSession(): VoiceSessionViewModel {
     const unsub = driver.subscribe((next) => {
       const prev = prevSession;
       prevSession = next;
+      const cleanupTransientDraft = (jobId: string | null) => {
+        if (!jobId) return;
+        void draftSaveChainRef.current
+          .catch(() => undefined)
+          .then(() => deleteTransientDraftIfUnqueuedInDb(db, jobId))
+          .then((deleted) => {
+            if (deleted && mounted) {
+              void refreshStore();
+            }
+          });
+      };
+
       const isFreshListeningStart =
         prev.status !== 'listening' &&
         next.status === 'listening' &&
@@ -462,7 +532,14 @@ export function useVoiceSession(): VoiceSessionViewModel {
         prev.status !== 'processing' &&
         next.status === 'processing';
       if (isFreshListeningStart || isDirectProcessingStart) {
-        activeJobIdRef.current = createJobId('job');
+        const supersededJobId =
+          prev.status !== 'sent' && prev.status !== 'offline_saved'
+            ? activeJobIdRef.current
+            : null;
+        const nextJobId = createJobId('job');
+        activeJobIdRef.current = nextJobId;
+        setActiveJobId(nextJobId);
+        cleanupTransientDraft(supersededJobId);
       }
       const emitted = telemetry.onTransition(
         prev,
@@ -471,7 +548,12 @@ export function useVoiceSession(): VoiceSessionViewModel {
         activeJobIdRef.current ?? undefined,
       );
       if (next.status === 'idle' && prev.status !== 'idle') {
+        const finishedJobId = activeJobIdRef.current;
         activeJobIdRef.current = null;
+        setActiveJobId(null);
+        if (prev.status !== 'sent' && prev.status !== 'offline_saved') {
+          cleanupTransientDraft(finishedJobId);
+        }
       }
       for (const ev of emitted) {
         void logMetricEvent(db, ev);
@@ -496,6 +578,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
       if (driver.getState().status === 'idle') {
         driver.dispatch({ type: 'SET_TRADE', trade: fresh.defaultTrade });
         driver.dispatch({ type: 'SET_PROVIDER', provider: fresh.inputMode });
+        driver.dispatch({ type: 'SET_LANG', lang: fresh.preferredLang });
       }
       await refreshStore();
     };
@@ -624,33 +707,36 @@ export function useVoiceSession(): VoiceSessionViewModel {
     };
   }, []);
 
+  const resolveActiveMicProvider = useCallback(
+    (): SttProviderId => settingsRef.current.inputMode,
+    [],
+  );
+
   const startMicHoldOrTap = useCallback(() => {
     const driver = driverRef.current;
     if (!driver) return;
     telemetryTrackerRef.current?.setInputSource('voice');
     pointerDownAtRef.current = Date.now();
-    suppressNextClickRef.current = false;
     const current = driver.getState();
     if (!current.micActive) {
       holdStartedRef.current = true;
       suppressNextClickRef.current = true;
       driver.dispatch({
         type: 'MIC_PRESSED',
-        provider:
-          settingsRef.current.inputMode === 'flowfield'
-            ? 'flowfield'
-            : 'webspeech',
+        provider: resolveActiveMicProvider(),
+        lang: settingsRef.current.preferredLang,
       });
     } else {
       holdStartedRef.current = false;
+      suppressNextClickRef.current = false;
     }
-  }, []);
+  }, [resolveActiveMicProvider]);
 
   const releaseMicHold = useCallback(() => {
     const driver = driverRef.current;
     if (!driver) return;
     const heldMs = Date.now() - pointerDownAtRef.current;
-    if (holdStartedRef.current && heldMs >= 350) {
+    if (holdStartedRef.current && heldMs >= 750 && driver.getState().micActive) {
       driver.dispatch({ type: 'MIC_RELEASED' });
       suppressNextClickRef.current = true;
     }
@@ -660,11 +746,16 @@ export function useVoiceSession(): VoiceSessionViewModel {
   const cancelMicHold = useCallback(() => {
     const driver = driverRef.current;
     const heldMs = Date.now() - pointerDownAtRef.current;
-    if (driver && holdStartedRef.current && heldMs >= 350) {
+    if (
+      driver &&
+      holdStartedRef.current &&
+      heldMs >= 750 &&
+      driver.getState().micActive
+    ) {
       driver.dispatch({ type: 'MIC_RELEASED' });
     }
     holdStartedRef.current = false;
-    suppressNextClickRef.current = false;
+    // Keep suppressNextClickRef intact so any delayed synthetic click on pointerDown-started tap won't double-toggle
   }, []);
 
   const toggleMicTap = useCallback(() => {
@@ -676,10 +767,10 @@ export function useVoiceSession(): VoiceSessionViewModel {
     }
     driver.dispatch({
       type: 'MIC_PRESSED',
-      provider:
-        settingsRef.current.inputMode === 'flowfield' ? 'flowfield' : 'webspeech',
+      provider: resolveActiveMicProvider(),
+      lang: settingsRef.current.preferredLang,
     });
-  }, []);
+  }, [resolveActiveMicProvider]);
 
   const finishListening = useCallback(() => {
     const driver = driverRef.current;
@@ -755,7 +846,7 @@ export function useVoiceSession(): VoiceSessionViewModel {
   }, []);
 
   const switchInputMode = useCallback(
-    (mode: 'webspeech' | 'flowfield') => {
+    (mode: InputMode) => {
       telemetryTrackerRef.current?.clearPendingKeyboardEdit();
       const updated = store.saveSettings({
         ...settingsRef.current,
@@ -766,6 +857,22 @@ export function useVoiceSession(): VoiceSessionViewModel {
       void saveSettingsInDb(db, updated);
       driverRef.current?.dispatch({ type: 'SET_SETTINGS', settings: updated });
       driverRef.current?.dispatch({ type: 'SET_PROVIDER', provider: mode });
+    },
+    [db, store],
+  );
+
+  const switchLang = useCallback(
+    (lang: SttLang) => {
+      const normalized = normalizeSttLang(lang);
+      const updated = store.saveSettings({
+        ...settingsRef.current,
+        preferredLang: normalized,
+      });
+      settingsRef.current = updated;
+      setSettings(updated);
+      void saveSettingsInDb(db, updated);
+      driverRef.current?.dispatch({ type: 'SET_SETTINGS', settings: updated });
+      driverRef.current?.dispatch({ type: 'SET_LANG', lang: normalized });
     },
     [db, store],
   );
@@ -790,8 +897,8 @@ export function useVoiceSession(): VoiceSessionViewModel {
     const driver = driverRef.current;
     if (!driver) return;
     const url = driver.getState().whatsappFallback?.url;
-    if (url && typeof window !== 'undefined') {
-      window.open(url, '_blank', 'noopener,noreferrer');
+    if (url) {
+      openWhatsAppUrl(url);
     }
     driver.dispatch({ type: 'WHATSAPP_FALLBACK_OPENED' });
   }, []);
@@ -813,6 +920,33 @@ export function useVoiceSession(): VoiceSessionViewModel {
       rate: settingsRef.current.voiceSpeed,
     });
   }, []);
+
+  const speakDailyBriefing = useCallback(() => {
+    if (!ttsReadbackRef.current) {
+      ttsReadbackRef.current = createTtsController({
+        defaultRate: settingsRef.current.voiceSpeed,
+      });
+    }
+    const spoken = buildDailyBriefingSpoken(
+      todayStats,
+      pendingSummary,
+      dueReminders,
+    );
+    void ttsReadbackRef.current.speakLines(`briefing-${Date.now()}`, spoken, {
+      rate: settingsRef.current.voiceSpeed,
+    });
+  }, [dueReminders, pendingSummary, todayStats]);
+
+  const khataMatch = useMemo(
+    () =>
+      findCustomerKhataMatch(
+        slips,
+        reminders,
+        session.slip?.customer.name,
+        session.slip?.id,
+      ),
+    [reminders, session.slip?.customer.name, session.slip?.id, slips],
+  );
 
   const markReminderPaid = useCallback(
     async (slipId: string) => {
@@ -843,12 +977,15 @@ export function useVoiceSession(): VoiceSessionViewModel {
 
   return {
     session,
+    activeJobId,
     settings,
     slips,
     reminders,
     dueReminders,
     todayStats,
     pendingSummary,
+    khataMatch,
+    autoTradeNotice,
     syncToast,
     dismissSyncToast,
     listeningSeconds: session.status === 'listening' ? listeningSeconds : 0,
@@ -866,9 +1003,11 @@ export function useVoiceSession(): VoiceSessionViewModel {
     startFix,
     cancelSession,
     repeatSpoken,
+    speakDailyBriefing,
     selectChip,
     triggerDemoCase,
     switchInputMode,
+    switchLang,
     cancelFlowPending,
     submitFlowNow,
     openWhatsAppFallback,

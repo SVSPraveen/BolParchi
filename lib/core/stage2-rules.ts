@@ -140,19 +140,34 @@ const TOTAL_CLAUSE_REGEX = /\b(?:total|kul)\b|टोटल|कुल/i;
 const ADVANCE_REGEX = /\b(?:advance|pehle\s+(?:diya|mila))\b|एडवांस/i;
 
 const PENDING_REGEX =
-  /\b(?:lena\s+hai|lene\s+hain|baaki|baki|pending|udhaar|udhar|baad\s+mein\s+dega)\b|बाकी|लेना\s*है|लेने\s*हैं/i;
+  /\b(?:lena\s+hai|lene\s+hain|baaki|baki|bakki|pending|udhaar|udhar|migatha|migata|baad\s+mein\s+dega)\b|बाकी|लेना\s*है|लेने\s*हैं/i;
+
+const FULL_PAYMENT_MARKER_REGEX =
+  /\b(?:pura|poora|poorthi|poorthy|mottham|motham|ellaam|ellam|full|poora\s+paisa)\b|पूरा|पूरी/i;
 
 const PAID_FULL_REGEX =
   /\b(?:paisa\s+pura\s+mil\s+gaya|pura\s+mil\s+gaya|poora\s+mil\s+gaya|paisa\s+mil\s+gaya|cash\s+mil\s+gaya|cash\s+liya|payment\s+ho\s+gayi|online\s+mil\s+gaya|gpay\s+mil\s+gaya|phonepe\s+mil\s+gaya|upi\s+mil\s+gaya|paid)\b|पूरा\s*मिल\s*गया|पैसा\s*मिल\s*गया|कैश\s*मिल\s*गया/i;
 
+const PARTIAL_PAYMENT_REGEX =
+  /\b(?:mil\s+gay[aei]|mila|mile|diya|diye|liya|liye|paid|received|vachindi|vacchindi|vachindhi|vachayi|vachinai|vanthuchu|vandhuchu|vandhuduchu|bandide|bandithu|aaya|aayi)\b|मिल\s*गय[ाेई]|मिला|मिले|मिल|दिया|दिये|लिया|लिये/i;
+
 const NON_FALLBACK_ITEM_WORDS = new Set<string>([
   'mila',
+  'mil',
+  'mile',
   'diya',
+  'diye',
   'liya',
+  'liye',
+  'gaya',
+  'gayi',
   'hua',
   'hai',
   'hain',
   'tha',
+  'ka',
+  'ki',
+  'ke',
   'ko',
   'se',
   'me',
@@ -160,6 +175,7 @@ const NON_FALLBACK_ITEM_WORDS = new Set<string>([
   'aur',
   'baki',
   'baaki',
+  'bakki',
   'pending',
   'total',
   'kul',
@@ -167,6 +183,7 @@ const NON_FALLBACK_ITEM_WORDS = new Set<string>([
   'lene',
   'dena',
   'cash',
+  'nakad',
   'online',
   'gpay',
   'phonepe',
@@ -175,13 +192,54 @@ const NON_FALLBACK_ITEM_WORDS = new Set<string>([
   'aaj',
   'kal',
   'parso',
+  'pura',
+  'poora',
   'received',
   'payment',
   'paisa',
   'paise',
+  'rupaye',
+  'rupay',
+  'rupees',
+  'rupee',
+  'chhoot',
+  'chhut',
+  'discount',
+  'vachindi',
+  'vacchindi',
+  'vachindhi',
+  'migatha',
+  'migata',
+  'vanthuchu',
+  'vandhuchu',
+  'मिल',
   'मिला',
+  'मिले',
   'दिया',
+  'लिए',
   'लिया',
+  'गया',
+  'गई',
+  'रुपये',
+  'रुपया',
+  'रुपए',
+  'पैसे',
+  'पैसा',
+  'का',
+  'की',
+  'के',
+  'को',
+  'से',
+  'में',
+  'और',
+  'बाकी',
+  'कल',
+  'आज',
+  'परसों',
+  'पूरा',
+  'नकद',
+  'कैश',
+  'छूट',
 ]);
 
 function extractIndianPhone(text: string): string | null {
@@ -227,7 +285,7 @@ const ATOMIC_CLAUSE_STARTER_REGEX = new RegExp(
       '(?:total|kul|टोटल|कुल)\\s+\\d+',
       '(?:advance|एडवांस)\\s+\\d+',
       '\\d+\\s+(?:(?:rupaye|rupay|rupees|rupee|₹|रुपये)\\s+)?advance(?=\\s+(?:mila|mil|diya|hai)|$)',
-      '(?:baaki|baki|pending|udhaar|udhar)\\b|बाकी(?=$|\\s)',
+      '(?:baaki|baki|bakki|pending|udhaar|udhar|migatha|migata)\\b|बाकी(?=$|\\s)',
       '(?:warranty\\s+nahi|no\\s+warranty|bina\\s+warranty|guarantee\\s+nahi)\\b|वारंटी\\s*नहीं|गारंटी\\s*नहीं|बिना\\s*वारंटी',
       '\\d+\\s+(?:mahine|mahina|mahinay|saal|sal|din|hafte|hafta|month|months|year|years|day|days|week|weeks|महीने|महीना|साल|दिन|हफ्ते)\\s+(?:(?:ki|ke|ka|की)\\s+)?(?:warranty|warrenty|guarantee|वारंटी|गारंटी)',
       '(?:paisa\\s+pura|pura|poora|cash|online|gpay|phonepe|upi)\\s+mil\\s+gaya|पूरा\\s*मिल\\s*गया|पैसा\\s*मिल\\s*गया',
@@ -479,7 +537,7 @@ function extractCustomerAndContext(
   };
 }
 
-function extractDuePhraseFromClause(clause: string): string | null {
+export function extractDuePhraseFromClause(clause: string): string | null {
   // Prefer explicit "<N> tareekh" first
   const tokens = clause.split(/\s+/).filter(Boolean);
   for (let i = 1; i < tokens.length; i++) {
@@ -503,6 +561,23 @@ function extractDuePhraseFromClause(clause: string): string | null {
     }
   }
 
+  return null;
+}
+
+export function extractPendingDueFallback(
+  text: string,
+  now: string,
+): { dueText: string; dueDate: string | null; sourceText: string } | null {
+  const clauses = splitIntoClauses(text);
+  for (const clause of clauses) {
+    if (!PENDING_REGEX.test(clause)) continue;
+    const dueText = extractDuePhraseFromClause(clause);
+    if (!dueText) continue;
+    const dueDate = resolveDueDate(dueText, now);
+    if (dueDate !== null) {
+      return { dueText, dueDate, sourceText: clause };
+    }
+  }
   return null;
 }
 
@@ -644,6 +719,7 @@ function extractItemsFromClause(
   }
 
   const items: LineItem[] = [];
+  let compoundSourceStart: number | null = null;
   for (let i = 0; i < entities.length; i++) {
     const ent = entities[i]!;
     const nextStart = i + 1 < entities.length ? entities[i + 1]!.start : sanitized.length;
@@ -671,6 +747,25 @@ function extractItemsFromClause(
       }
     }
 
+    // Collapse compound noun + priced labor phrase ("split AC service charge 500", "pipe fitting 450")
+    if (amount === null && i + 1 < entities.length) {
+      const nextEnt = entities[i + 1]!;
+      const gap = sanitized.slice(ent.end, nextEnt.start);
+      const nextNextStart = i + 2 < entities.length ? entities[i + 2]!.start : sanitized.length;
+      const nextHasPrice = numbers.some(
+        (n) => n.start >= nextEnt.end && n.end <= nextNextStart,
+      );
+      if (/^\s*$/.test(gap) && nextEnt.kind === 'labor' && nextHasPrice) {
+        if (compoundSourceStart === null) {
+          compoundSourceStart = ent.start;
+        }
+        continue;
+      }
+    }
+
+    const sourceStart = compoundSourceStart ?? ent.start;
+    compoundSourceStart = null;
+
     const heardLower = ent.heardAs.toLowerCase();
     const canonLower = ent.canonical.toLowerCase();
     const keepHeardAs = heardLower !== canonLower ? ent.heardAs : undefined;
@@ -680,7 +775,7 @@ function extractItemsFromClause(
       kind: ent.kind,
       name: ent.canonical,
       ...(keepHeardAs ? { heardAs: keepHeardAs } : {}),
-      sourceText: sanitized.slice(ent.start, nextStart).trim(),
+      sourceText: sanitized.slice(sourceStart, nextStart).trim(),
       qty,
       amount,
       flags: [],
@@ -803,14 +898,29 @@ export function ruleExtract(
       continue;
     }
 
-    // 7. Full payment ("paisa pura mil gaya", "cash mil gaya")
+    // 7. Full payment ("paisa pura mil gaya", "cash mil gaya") vs partial payment ("500 मिल गया", "200 vachindi")
     if (PAID_FULL_REGEX.test(clause)) {
-      pending = {
-        amount: 0,
-        dueDate: null,
-        sourceText: clause,
-      };
-      continue;
+      const nums = extractNumbersFromText(clause);
+      if (nums.length === 0 || FULL_PAYMENT_MARKER_REGEX.test(clause)) {
+        pending = {
+          amount: 0,
+          dueDate: null,
+          sourceText: clause,
+        };
+        continue;
+      }
+      if (findEntitiesInText(clause, trade).length === 0) {
+        paidNow = nums[0]!.value;
+        continue;
+      }
+    }
+
+    if (PARTIAL_PAYMENT_REGEX.test(clause) && findEntitiesInText(clause, trade).length === 0) {
+      const nums = extractNumbersFromText(clause);
+      if (nums.length > 0) {
+        paidNow = nums[0]!.value;
+        continue;
+      }
     }
 
     // 8. Standalone phone clause

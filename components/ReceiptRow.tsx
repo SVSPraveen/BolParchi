@@ -3,6 +3,7 @@
 import { formatINR } from '@/lib/core/numbers';
 import type { ReceiptCardRow } from '@/lib/core/types';
 import { STRINGS } from '@/lib/i18n/strings';
+import { AlertSvg } from '@/components/Icons';
 
 export interface ReceiptRowProps {
   row: ReceiptCardRow;
@@ -62,11 +63,14 @@ export function ReceiptRow({
             </span>
           ) : null}
           <span
-            className={`font-bold leading-snug ${
+            className={`inline-flex items-center gap-1 font-bold leading-snug ${
               enlarged ? 'text-[20px]' : 'text-[18px]'
             } ${row.isAmber ? 'text-[#7A4100]' : 'text-[#14329E]'}`}
           >
-            {row.isAmber ? `⚠ ${row.name}` : row.name}
+            {row.isAmber ? (
+              <AlertSvg className="h-4 w-4 shrink-0 text-[#7A4100]" />
+            ) : null}
+            <span>{row.name}</span>
           </span>
           {row.qty > 1 ? (
             <span

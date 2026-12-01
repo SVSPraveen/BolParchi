@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { STRINGS } from '@/lib/i18n/strings';
+import { AlertSvg, CheckSvg } from '@/components/Icons';
 
 export interface ToastProps {
   message: string | null;
@@ -27,7 +28,19 @@ export function Toast({
         ? 'border-[#0B7A4B] bg-[#0B7A4B] text-white'
         : 'border-[#14329E] bg-white text-[#14329E]';
 
-  const icon = tone === 'error' ? '⚠' : tone === 'success' ? '✓' : 'ℹ';
+  const iconNode =
+    tone === 'error' ? (
+      <AlertSvg className="h-5 w-5 shrink-0" />
+    ) : tone === 'success' ? (
+      <CheckSvg className="h-5 w-5 shrink-0" />
+    ) : (
+      <span
+        aria-hidden="true"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-current text-sm font-extrabold leading-none"
+      >
+        i
+      </span>
+    );
 
   return (
     <div
@@ -36,9 +49,7 @@ export function Toast({
       className={`flex min-h-[56px] w-full flex-wrap items-center justify-between gap-2 rounded-xl border-2 px-4 py-2 text-base font-bold shadow-sm ${palette}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span aria-hidden="true" className="text-[20px] leading-none">
-          {icon}
-        </span>
+        {iconNode}
         <span className="break-words">{message}</span>
       </div>
       {actionHref && actionLabel ? (

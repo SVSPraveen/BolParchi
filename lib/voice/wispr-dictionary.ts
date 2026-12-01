@@ -28,10 +28,17 @@ export function buildWisprFlowDictionaryText(preferredTrade?: Trade): string {
     'Service 600 karo',
     'Poora paisa mil gaya',
     'Baaki lena hai',
+    'Advance mila',
     'mahine warranty',
+    'nelalu warranty',
+    'maasam warranty',
     'tareekh',
     'parchi',
     'BolParchi',
+    'Sharma ji',
+    'Reddy garu',
+    'Murugan anna',
+    'Patel sahab',
   ];
   for (const term of commonVoiceTerms) {
     terms.add(term);

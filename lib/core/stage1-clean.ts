@@ -7,8 +7,8 @@ import {
 import { findEntitiesInText } from '@/lib/core/glossary';
 import {
   extractNumbersFromText,
-  normalizeDevanagariDigits,
   normalizeHindiScript,
+  normalizeIndianDigits,
 } from '@/lib/core/numbers';
 import type {
   CleanedTranscript,
@@ -29,15 +29,30 @@ const MULTIWORD_FILLERS = tradeGlossary.fillers
   .filter((f) => f.includes(' '))
   .map((f) => normalizeHindiScript(f));
 
-const DURATION_SET = new Set<string>(
-  Object.values(tradeGlossary.durationUnits).flatMap((arr) =>
+const DURATION_SET = new Set<string>([
+  ...Object.values(tradeGlossary.durationUnits).flatMap((arr) =>
     arr.map((w) => normalizeHindiScript(w)),
   ),
-);
+  'nelalu',
+  'nela',
+  'maasam',
+  'maadham',
+  'madham',
+  'varusham',
+  'tingalu',
+  'masam',
+  'mahinyachi',
+  'varshe',
+  'divas',
+]);
 
-const CURRENCY_SET = new Set<string>(
-  tradeGlossary.currencyMarkers.map((w) => normalizeHindiScript(w)),
-);
+const CURRENCY_SET = new Set<string>([
+  ...tradeGlossary.currencyMarkers.map((w) => normalizeHindiScript(w)),
+  'roopay',
+  'rupayalu',
+  'rubai',
+  'taka',
+]);
 
 const QTY_UNIT_SET = new Set<string>([
   'piece',
@@ -99,13 +114,22 @@ const PAYMENT_CONTEXT_WORDS = new Set<string>([
   'lene',
   'baaki',
   'baki',
+  'bakki',
   'pending',
   'udhaar',
   'udhar',
   'advance',
   'mila',
   'mil',
+  'mile',
   'diya',
+  'liye',
+  'liya',
+  'gaya',
+  'gayi',
+  'pura',
+  'poora',
+  'nakad',
   'total',
   'kul',
   'discount',
@@ -116,21 +140,59 @@ const PAYMENT_CONTEXT_WORDS = new Set<string>([
   'maaf',
   'paid',
   'cash',
+  'paisa',
+  'paise',
   'ke',
   'ka',
   'ki',
+  'ko',
+  'se',
+  'me',
+  'mein',
+  'aur',
   'rupaye',
   'rupay',
   'rupee',
   'rupees',
+  'vachindi',
+  'vacchindi',
+  'vachindhi',
+  'migatha',
+  'migata',
+  'vanthuchu',
+  'vandhuchu',
   'रुपये',
+  'रुपया',
   'रुपए',
+  'पैसे',
+  'पैसा',
   'बाकी',
   'लेना',
   'टोटल',
   'कुल',
   'छूट',
   'एडवांस',
+  'मिल',
+  'मिला',
+  'मिले',
+  'दिया',
+  'लिए',
+  'लिया',
+  'गया',
+  'गई',
+  'का',
+  'की',
+  'के',
+  'को',
+  'से',
+  'में',
+  'और',
+  'कल',
+  'आज',
+  'परसों',
+  'पूरा',
+  'नकद',
+  'कैश',
 ]);
 
 const ITEM_VERB_WORDS = new Set<string>([
@@ -245,7 +307,7 @@ export function normalizeTranscriptText(raw: string): {
   normalized: string;
   noiseMarkerCount: number;
 } {
-  let text = normalizeDevanagariDigits(raw.normalize('NFC'));
+  let text = normalizeIndianDigits(raw.normalize('NFC'));
 
   const noiseTagMatches = text.match(NOISE_TAG_REGEX);
   const ellipsisMatches = text.match(ELLIPSIS_REGEX);
@@ -586,6 +648,8 @@ function classifySpanRole(
   return 'unknown';
 }
 
+const INDIC_SCRIPT_REGEX = /[\u0900-\u0DFF]/;
+
 function computeQuality(
   cleanedText: string,
   numberSpans: NumberSpan[],
@@ -597,7 +661,11 @@ function computeQuality(
   const tokenCount = words.length;
 
   let knownCount = 0;
+  let hasIndicUnicodeTokens = false;
   for (const w of words) {
+    if (INDIC_SCRIPT_REGEX.test(w.raw)) {
+      hasIndicUnicodeTokens = true;
+    }
     const inNumber = numberSpans.some((s) => w.start >= s.start && w.end <= s.end);
     const inEntity = entities.some((e) => w.start >= e.start && w.end <= e.end);
     const isKnownControl =
@@ -614,7 +682,9 @@ function computeQuality(
 
   const unknownRatio = tokenCount === 0 ? 1 : (tokenCount - knownCount) / tokenCount;
   const lenScore = Math.min(1, tokenCount / 8);
-  const knownScore = Math.max(0, 1 - unknownRatio * 0.7);
+  // Regional Indic scripts carry non-English grammar tokens that are valid even if outside Hindi control list
+  const effectiveUnknownWeight = hasIndicUnicodeTokens ? 0.35 : 0.7;
+  const knownScore = Math.max(0, 1 - unknownRatio * effectiveUnknownWeight);
   const hasMoneySpan = numberSpans.some((s) => s.role === 'money');
   const hasNumberSpan = numberSpans.length > 0;
   const hasEntity = entities.length > 0;
@@ -628,9 +698,10 @@ function computeQuality(
       : rawScore;
 
   const quality = Math.max(0, Math.min(1, Number(combined.toFixed(3))));
+  const minTokens = hasIndicUnicodeTokens && (hasNumberSpan || hasEntity) ? 3 : 4;
   const needsRepeat =
     quality < 0.45 ||
-    tokenCount < 4 ||
+    tokenCount < minTokens ||
     (!hasNumberSpan && !hasEntity) ||
     (noiseMarkerCount >= 2 && quality < 0.6);
 

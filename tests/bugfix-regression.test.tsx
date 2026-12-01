@@ -6,6 +6,7 @@ import { createInitialSessionState } from '@/lib/voice/session-machine';
 import { DEFAULT_APP_SETTINGS } from '@/lib/store/local-store';
 import type { Question, ReceiptCardVM, Slip } from '@/lib/core/types';
 import { computeImpactMetrics } from '@/lib/metrics/events';
+import { openWhatsAppUrl } from '@/lib/voice/device';
 
 const mockUseVoiceSession = vi.fn();
 
@@ -183,9 +184,9 @@ describe('Regression tests for Bugs 3, 4, 6 & telemetry', () => {
         onSwitchToMic={vi.fn()}
       />,
     );
-    // Both states share the fixed-height h-[64px] top slot so buttons below never shift
-    expect(idleHtml).toContain('h-[64px]');
-    expect(pendingHtml).toContain('h-[64px]');
+    // Both states share the fixed-height h-[60px] top slot so buttons below never shift
+    expect(idleHtml).toContain('h-[60px]');
+    expect(pendingHtml).toContain('h-[60px]');
     expect(pendingHtml).toContain(STRINGS.voice.flowSending);
     expect(pendingHtml).toContain(STRINGS.voice.flowCancel);
   });
@@ -223,5 +224,21 @@ describe('Regression tests for Bugs 3, 4, 6 & telemetry', () => {
     ]);
     expect(summary.firstTryCheckPassPct).toBe(100);
     expect(summary.sentWithin2MinZeroKeyboardPct).toBe(100);
+  });
+
+  it('openWhatsAppUrl opens without noopener feature string and severs opener reference', () => {
+    const fakePopup: { opener: unknown } = { opener: {} };
+    const openSpy = vi.fn(() => fakePopup);
+    vi.stubGlobal('window', { open: openSpy });
+    try {
+      expect(openWhatsAppUrl('https://wa.me/?text=hi')).toBe(true);
+      expect(openSpy).toHaveBeenCalledWith('https://wa.me/?text=hi', '_blank');
+      expect(fakePopup.opener).toBeNull();
+
+      openSpy.mockReturnValueOnce(null as unknown as typeof fakePopup);
+      expect(openWhatsAppUrl('https://wa.me/?text=blocked')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

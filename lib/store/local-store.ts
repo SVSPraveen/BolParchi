@@ -7,10 +7,29 @@ import type {
   Trade,
   WorkerSettings,
 } from '@/lib/core/types';
-import type { SttProviderId } from '@/lib/voice/types';
+import type { SttLang, SttProviderId } from '@/lib/voice/types';
 
-export type InputMode = 'webspeech' | 'flowfield';
+export type InputMode = 'webspeech' | 'recorded' | 'flowfield';
 export type VoiceSpeed = 1 | 1.05 | 1.1;
+
+export const SUPPORTED_STT_LANGS: readonly SttLang[] = [
+  'hi-IN',
+  'en-IN',
+  'te-IN',
+  'ta-IN',
+  'kn-IN',
+  'ml-IN',
+  'mr-IN',
+  'gu-IN',
+  'bn-IN',
+  'pa-IN',
+] as const;
+
+export function normalizeSttLang(lang: unknown): SttLang {
+  return typeof lang === 'string' && SUPPORTED_STT_LANGS.includes(lang as SttLang)
+    ? (lang as SttLang)
+    : 'hi-IN';
+}
 
 export interface AppSettings extends WorkerSettings {
   defaultTrade: Trade;
@@ -18,6 +37,7 @@ export interface AppSettings extends WorkerSettings {
   voiceSpeed: VoiceSpeed;
   demoMode: boolean;
   language: 'hinglish';
+  preferredLang: SttLang;
 }
 
 export interface SavedSlipRecord {
@@ -110,6 +130,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   ttsNumberWords: false,
   demoMode: false,
   language: 'hinglish',
+  preferredLang: 'hi-IN',
+  workerUpiId: '',
 };
 
 export function createMemoryStorage(): StorageLike {
@@ -205,13 +227,18 @@ export function createLocalStore(explicitStorage?: StorageLike): LocalStore {
       nextSlipNo: peekNextSlipNo(),
       ttsNumberWords: Boolean(next.ttsNumberWords),
       defaultTrade: next.defaultTrade ?? 'ac',
-      inputMode: next.inputMode === 'flowfield' ? 'flowfield' : 'webspeech',
+      inputMode:
+        next.inputMode === 'flowfield' || next.inputMode === 'recorded'
+          ? next.inputMode
+          : 'webspeech',
       voiceSpeed:
         next.voiceSpeed === 1 || next.voiceSpeed === 1.05 || next.voiceSpeed === 1.1
           ? next.voiceSpeed
           : 1.05,
       demoMode: Boolean(next.demoMode),
       language: 'hinglish',
+      preferredLang: normalizeSttLang(next.preferredLang),
+      workerUpiId: (next.workerUpiId ?? '').trim(),
     };
     writeJson(storage, KEYS.settings, sanitized);
     return sanitized;

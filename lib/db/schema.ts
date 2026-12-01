@@ -9,6 +9,7 @@ import type {
 } from '@/lib/core/types';
 import {
   DEFAULT_APP_SETTINGS,
+  normalizeSttLang,
   type AppSettings,
   type LocalStore,
   type PendingSummary,
@@ -343,14 +344,10 @@ export function createMemoryDbAdapter(): DbAdapter {
       },
       list: async () => [...eventsList],
       deleteSeeded: async () => {
-        let removed = 0;
-        for (let i = eventsList.length - 1; i >= 0; i -= 1) {
-          if (eventsList[i]?.seeded) {
-            eventsList.splice(i, 1);
-            removed += 1;
-          }
-        }
-        return removed;
+        const beforeCount = eventsList.length;
+        const kept = eventsList.filter((ev) => !ev.seeded);
+        eventsList.splice(0, eventsList.length, ...kept);
+        return beforeCount - kept.length;
       },
       clear: async () => {
         eventsList.length = 0;
@@ -816,13 +813,18 @@ export async function saveSettingsInDb(
     nextSlipNo,
     ttsNumberWords: Boolean(next.ttsNumberWords),
     defaultTrade: next.defaultTrade ?? 'ac',
-    inputMode: next.inputMode === 'flowfield' ? 'flowfield' : 'webspeech',
+    inputMode:
+      next.inputMode === 'flowfield' || next.inputMode === 'recorded'
+        ? next.inputMode
+        : 'webspeech',
     voiceSpeed:
       next.voiceSpeed === 1 || next.voiceSpeed === 1.05 || next.voiceSpeed === 1.1
         ? next.voiceSpeed
         : 1.05,
     demoMode: Boolean(next.demoMode),
     language: 'hinglish',
+    preferredLang: normalizeSttLang(next.preferredLang),
+    workerUpiId: (next.workerUpiId ?? '').trim(),
   };
   await db.settings.put({
     key: 'app',
@@ -889,6 +891,46 @@ export async function logMetricEventToDb(
     ...rest,
     ...(sanitized && Object.keys(sanitized).length > 0 ? { data: sanitized } : {}),
   });
+}
+
+export async function deleteTransientDraftIfUnqueuedInDb(
+  db: DbAdapter,
+  jobId: string,
+): Promise<boolean> {
+  const existing = await db.jobs.get(jobId);
+  if (!existing) return false;
+  if (existing.status !== 'draft') return false;
+  if (existing.sync === 'queued') return false;
+  if (existing.slip && existing.slip.items.length > 0) return false;
+  const outboxItems = await db.outbox.list();
+  const hasOutbox = outboxItems.some(
+    (o) =>
+      o.jobId === jobId &&
+      (o.status === 'pending' || o.status === 'processing'),
+  );
+  if (hasOutbox) return false;
+  await db.jobs.delete(jobId);
+  if (existing.audioId) {
+    await db.audio.delete(existing.audioId);
+  }
+  return true;
+}
+
+export async function deleteDraftJobInDb(
+  db: DbAdapter,
+  jobId: string,
+): Promise<void> {
+  const existing = await db.jobs.get(jobId);
+  const outboxItems = await db.outbox.list();
+  for (const item of outboxItems) {
+    if (item.jobId === jobId && item.id !== undefined) {
+      await db.outbox.delete(item.id);
+    }
+  }
+  await db.jobs.delete(jobId);
+  if (existing?.audioId) {
+    await db.audio.delete(existing.audioId);
+  }
 }
 
 export async function clearAllDbData(db: DbAdapter): Promise<void> {

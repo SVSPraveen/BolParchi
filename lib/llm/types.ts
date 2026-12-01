@@ -1,6 +1,6 @@
 import type { ZodType } from 'zod';
 
-export type LlmProvider = 'gemini' | 'anthropic' | 'openai';
+export type LlmProvider = 'gemini' | 'anthropic' | 'openai' | 'groq' | 'ollama';
 export type ThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
 
 export interface GenerateJSONOptions<T> {

@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { formatINR } from '@/lib/core/numbers';
 import type { ReceiptCardVM, Slip } from '@/lib/core/types';
 import { STRINGS } from '@/lib/i18n/strings';
+import { ShieldCheckSvg } from '@/components/Icons';
 import { ReceiptRow } from '@/components/ReceiptRow';
 
 export interface ReceiptCardProps {
@@ -217,7 +218,7 @@ export function ReceiptCard({
 
       {warrantyDuration ? (
         <div className="mt-3 flex items-start gap-2 border-t border-dashed border-[#9AA3B5] pt-2.5 text-base font-bold text-[#14329E]">
-          <span aria-hidden="true">🛡</span>
+          <ShieldCheckSvg className="mt-0.5 h-5 w-5 shrink-0 text-[#14329E]" />
           <div>
             <span>
               {`${STRINGS.slip.warrantyLabel} ${warrantyDuration}${

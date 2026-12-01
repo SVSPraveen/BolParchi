@@ -51,7 +51,11 @@ const WarmPingSchema = z.object({
 function hasProviderApiKey(provider: LlmProvider): boolean {
   if (provider === 'anthropic') return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   if (provider === 'openai') return Boolean(process.env.OPENAI_API_KEY?.trim());
-  return Boolean(process.env.GEMINI_API_KEY?.trim());
+  if (provider === 'groq') return Boolean(process.env.GROQ_API_KEY?.trim());
+  if (provider === 'ollama') return true;
+  return Boolean(
+    process.env.GEMINI_API_KEY?.trim() || process.env.GROQ_API_KEY?.trim(),
+  );
 }
 
 export async function GET(req: Request): Promise<NextResponse> {
@@ -79,7 +83,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     system: 'Return {"ok":true}. JSON only.',
     user: 'ping',
     schema: WarmPingSchema,
-    timeoutMs: 2500,
+    timeoutMs: 3500,
     temperature: 0,
     thinkingLevel: 'MINIMAL',
   });

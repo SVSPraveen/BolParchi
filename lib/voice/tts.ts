@@ -34,23 +34,27 @@ export function pickBestTtsVoice(
   }
 
   const lower = (v: SpeechSynthesisVoice) => v.lang.toLowerCase();
+  const target = preferredLang.toLowerCase();
+  const prefix = target.split('-')[0] ?? 'hi';
 
-  if (preferredLang === 'hi-IN') {
+  if (preferredLang === 'en-IN') {
     return (
-      voices.find((v) => lower(v) === 'hi-in') ??
-      voices.find((v) => lower(v).startsWith('hi')) ??
       voices.find((v) => lower(v) === 'en-in') ??
       voices.find((v) => lower(v).startsWith('en')) ??
+      voices.find((v) => lower(v) === 'hi-in') ??
+      voices.find((v) => lower(v).startsWith('hi')) ??
       voices.find((v) => v.default) ??
       voices[0]
     );
   }
 
   return (
-    voices.find((v) => lower(v) === 'en-in') ??
-    voices.find((v) => lower(v).startsWith('en')) ??
+    voices.find((v) => lower(v) === target) ??
+    voices.find((v) => lower(v).startsWith(prefix)) ??
     voices.find((v) => lower(v) === 'hi-in') ??
     voices.find((v) => lower(v).startsWith('hi')) ??
+    voices.find((v) => lower(v) === 'en-in') ??
+    voices.find((v) => lower(v).startsWith('en')) ??
     voices.find((v) => v.default) ??
     voices[0]
   );

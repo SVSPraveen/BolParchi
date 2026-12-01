@@ -66,6 +66,9 @@ const AMBIGUOUS_DATE_PATTERNS = [
   /\bbaad\s+me(?:in)?\b/i,
   /\bkabhi\b/i,
   /\bshighra\b/i,
+  /अगले\s+हफ्ते/u,
+  /अगले\s+महीने/u,
+  /बाद\s+में/u,
 ];
 
 function pad2(n: number): string {
@@ -169,25 +172,26 @@ export function addMonths(fromISO: string, months: number): string {
 }
 
 export function matchWeekdayToken(token: string): number | null {
-  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
+  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''));
   const idx = WEEKDAY_TOKEN_MAP.get(norm);
   return idx !== undefined ? idx : null;
 }
 
 export function matchRelativeDayToken(token: string): number | null {
-  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
+  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''));
   const offset = RELATIVE_DAY_MAP.get(norm);
   return offset !== undefined ? offset : null;
 }
 
 export function isDateWordToken(token: string): boolean {
-  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''));
+  const norm = normalizeHindiScript(token.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, ''));
   return DATE_WORD_SET.has(norm);
 }
 
 export function isAmbiguousDueText(dueText: string | null | undefined): boolean {
   if (!dueText) return false;
   const trimmed = dueText.trim();
+  if (!trimmed) return false;
   return AMBIGUOUS_DATE_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
